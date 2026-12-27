@@ -47,6 +47,15 @@ final class EngineTests: XCTestCase {
         while Date() < end { if f(snap) { return }; usleep(30_000) }
         XCTFail("timed out: \(what)  phase=\(snap.phase) \(snap.events.map(\.text))", file: file, line: line)
     }
+    /// The app is idle a moment before the last details of a recording are on disk.
+    func untilFiled(file: StaticString = #filePath, line: UInt = #line) {
+        let end = Date().addingTimeInterval(15)
+        while Date() < end {
+            if ["main", "spare", "fallback"].flatMap(sessions).allSatisfy({ $0.info.status != .recording }) { usleep(100_000); return }
+            usleep(30_000)
+        }
+        XCTFail("a recording was never finished", file: file, line: line)
+    }
     @discardableResult func call(_ f: (@escaping Engine.Completion) -> Void) -> String? {
         let b = Box<String?>(nil), s = DispatchSemaphore(value: 0)
         f { b.value = $0; s.signal() }; s.wait(); return b.value
@@ -74,7 +83,7 @@ final class EngineTests: XCTestCase {
         usleep(500_000)
         call { engine.stopRecording($0) }
         until("closed") { $0.phase == .idle }
-        usleep(200_000)
+        untilFiled()
         for root in ["main", "spare"] {
             let s = sessions(root)
             XCTAssertEqual(s.count, 1)
@@ -99,7 +108,7 @@ final class EngineTests: XCTestCase {
         until("back") { $0.phase == .recording }
         usleep(500_000)
         let wall = Date().timeIntervalSince(began)
-        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(200_000)
+        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; untilFiled()
         let s = sessions("main")
         XCTAssertEqual(s.count, 1, "same files continue")
         XCTAssertEqual(s[0].info.gapCount, 1)
@@ -128,7 +137,7 @@ final class EngineTests: XCTestCase {
         until("recording") { $0.phase == .recording }
         usleep(400_000); sim.setRate(96000)
         until("again") { $0.phase == .recording && $0.sampleRate == 96000 && $0.take?.destinations.count == 1 }
-        usleep(400_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(200_000)
+        usleep(400_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; untilFiled()
         XCTAssertEqual(Set(sessions("main").map(\.info.sampleRate)), [48000, 96000])
         XCTAssertTrue(sessions("main").allSatisfy { $0.info.status == .complete })
     }
@@ -144,7 +153,7 @@ final class EngineTests: XCTestCase {
         until("recording") { $0.phase == .recording }
         usleep(2_500_000); engine.injectFault(role: .primary, stall: false, error: ENOSPC)
         until("fallback") { $0.phase == .recording && $0.take?.destinations.first?.role == .fallback }
-        usleep(1_500_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(200_000)
+        usleep(1_500_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; untilFiled()
         XCTAssertEqual(sessions("main").first?.info.status, .incomplete)
         assertAudio(sessions("fallback")[0], minSeconds: 1)
     }
@@ -156,7 +165,7 @@ final class EngineTests: XCTestCase {
         until("fallback") { $0.take?.destinations.contains { $0.role == .fallback && $0.healthy } == true }
         engine.injectFault(role: .primary, stall: false, error: 0)
         until("both") { $0.take?.destinations.filter(\.healthy).count == 2 }
-        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(200_000)
+        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; untilFiled()
         XCTAssertEqual(sessions("main").first?.info.status, .complete)
         XCTAssertEqual(sessions("main").first?.info.droppedFrames, 0, "the buffer covered the stall")
     }
@@ -175,7 +184,7 @@ final class EngineTests: XCTestCase {
         XCTAssertNil(call { engine.extend(minutes: 15, $0) })
         now.value += 50 * 60 + 5; usleep(600_000)
         XCTAssertEqual(snap.phase, .recording, "extended past the original stop")
-        now.value += 15 * 60; until("stopped") { $0.phase == .idle }; usleep(200_000)
+        now.value += 15 * 60; until("stopped") { $0.phase == .idle }; untilFiled()
         XCTAssertEqual(sessions("main").first?.info.title, "Service")
     }
 
@@ -201,7 +210,7 @@ final class EngineTests: XCTestCase {
     func testScheduleInterruptsPlayback() {
         noon(); boot()
         call { engine.startRecording($0) }; until("recording") { $0.phase == .recording }
-        usleep(700_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(200_000)
+        usleep(700_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; untilFiled()
         XCTAssertNil(call { engine.loadLatest(play: true, $0) })
         XCTAssertNil(call { engine.toggleLoop($0) })
         until("moving") { $0.phase == .playing && ($0.playback?.position ?? 0) > 0.1 }
@@ -239,7 +248,7 @@ final class EngineTests: XCTestCase {
         XCTAssertNil(call { engine.addMarker(name: "One", $0) })
         XCTAssertNil(call { engine.renameMarker(snap.take!.markers[0].id, to: "Opener", $0) })
         usleep(2_500_000); XCTAssertGreaterThan(engine.waveform()?.channels[ids[0]]?.count ?? 0, 5)
-        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(300_000)
+        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; untilFiled()
         let s = sessions("main")[0]
         XCTAssertEqual(s.info.markers.map(\.name), ["Opener"])
         XCTAssertGreaterThan(s.info.tracks[0].peakDB ?? -100, -60)
@@ -279,7 +288,7 @@ final class EngineTests: XCTestCase {
         until("the playhead starts in the past", 2) { _ in engine.levels().position > 1.9 }     // set by the next 50 ms tick
         let state = RemoteState(snap, levels: engine.levels(), channels: config.channels, now: now.value)
         XCTAssertEqual(state.elapsed - state.sinceStart, 2, accuracy: 0.3, "a held Record button must not see an old recording")
-        usleep(1_000_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(300_000)
+        usleep(1_000_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; untilFiled()
         let a = sessions("main")[0], b = sessions("spare")[0]
         XCTAssertEqual(a.info.tracks.count, 4, "record everything ignores arming")
         XCTAssertGreaterThan(a.info.duration, 2.9); XCTAssertLessThan(a.info.duration, 4.5)
@@ -295,7 +304,7 @@ final class EngineTests: XCTestCase {
         call { engine.startRecording($0) }; until("recording") { $0.phase == .recording }
         usleep(3_000_000); engine.injectFault(role: .primary, stall: false, error: ENXIO)
         until("fallback") { $0.phase == .recording && $0.take?.destinations.first?.role == .fallback }
-        usleep(1_000_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(300_000)
+        usleep(1_000_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; untilFiled()
         let a = sessions("main")[0], b = sessions("fallback")[0]
         func raw(_ s: SavedSession) -> Data { Data(try! Data(contentsOf: s.folder.appendingPathComponent(s.info.tracks[0].file)).dropFirst(80)) }
         let kept = raw(a), next = raw(b)
@@ -307,7 +316,7 @@ final class EngineTests: XCTestCase {
         boot(); call { engine.startRecording($0) }; until("recording") { $0.phase == .recording }
         usleep(1_500_000); XCTAssertNil(call { engine.addMarker(name: "Song: One", $0) }); usleep(1_600_000); XCTAssertNil(call { engine.addMarker(name: "Two", $0) }); usleep(1_600_000)
         XCTAssertNotNil(exported(.mix, .all).1, "locked while recording")
-        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(300_000)
+        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; untilFiled()
         XCTAssertNil(call { engine.loadLatest($0) })
         config.stereoMix = true; engine.update(config: config)
         XCTAssertNotNil(call { engine.play($0) }, "needs a device for the mix")
@@ -351,7 +360,7 @@ final class EngineTests: XCTestCase {
             usleep(1_500_000)
             XCTAssertEqual(snap.bufferFrames, size); XCTAssertEqual(snap.take?.gaps, 0)
             XCTAssertNil(call { engine.stopRecording($0) })
-            until("saved") { $0.phase == .idle || $0.phase == .paused }
+            until("saved") { $0.phase == .idle }; untilFiled()
         }
         let saved = sessions("main")
         XCTAssertEqual(saved.count, 2)

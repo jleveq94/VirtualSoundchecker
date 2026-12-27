@@ -26,6 +26,12 @@ public struct Waveform: Codable, Equatable, Sendable {
         return n == 0 ? self : Waveform(binSeconds: binSeconds, channels: channels.mapValues { Data($0.dropFirst(n)) })
     }
 
+    /// Drawn on the wall clock, so it can run slightly past the audio.
+    func limited(to seconds: Double) -> Waveform {
+        let n = Int((max(0, seconds) / binSeconds).rounded(.up))
+        return Waveform(binSeconds: binSeconds, channels: channels.mapValues { Data($0.prefix(n)) })
+    }
+
     /// The saved overview, or one made by sampling the audio when there is none (after a crash).
     static func load(_ s: SavedSession) -> Waveform {
         if let d = try? Data(contentsOf: s.folder.appendingPathComponent(file)), let w = try? JSON.decoder.decode(Waveform.self, from: d), w.binSeconds > 0 { return w }

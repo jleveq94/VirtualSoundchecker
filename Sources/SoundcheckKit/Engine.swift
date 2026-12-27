@@ -987,7 +987,7 @@ public final class Engine: @unchecked Sendable {
                 queue.async { self.pendingWrites -= 1 }
             }
         } else {
-            if let w = d.waveform, let folder = d.folder {
+            if let w = d.waveform?.limited(to: Double(d.info!.frames) / rate), let folder = d.folder {
                 pendingWrites += 1
                 d.io.async { [self] in
                     if let data = try? JSON.encoder.encode(w) { try? data.write(to: folder.appendingPathComponent(Waveform.file), options: .atomic) }

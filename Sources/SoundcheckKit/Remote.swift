@@ -24,6 +24,8 @@ public struct RemoteState: Encodable, Equatable, Sendable {
     public var message: String
     public var title: String
     public var elapsed: Double
+    /// Seconds since recording was asked for. `elapsed` is longer: it includes the pre-recorded part.
+    public var sinceStart: Double
     public var remaining: Double?
     public var scheduled: Bool
     public var copies: Int
@@ -41,6 +43,7 @@ public struct RemoteState: Encodable, Equatable, Sendable {
         message = s.checks.filter { $0.level == s.health && s.health != .ok }.map(\.title).first ?? "Ready"
         title = s.take?.title ?? ""
         elapsed = s.take.map { max(0, now.timeIntervalSince($0.startedAt)) } ?? 0
+        sinceStart = s.take.map { max(0, now.timeIntervalSince($0.requestedAt)) } ?? 0
         remaining = s.take?.stopAt.map { max(0, $0.timeIntervalSince(now)) }
         scheduled = s.take?.scheduled ?? false
         copies = s.take?.destinations.filter(\.healthy).count ?? 0

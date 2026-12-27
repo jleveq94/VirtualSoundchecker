@@ -37,6 +37,9 @@ export const presets = (label = 'virtual-soundcheck') => {
 		next_marker: button('Playback', 'Next marker', 'NEXT\\nMARKER', [['next_marker']]),
 		loop: button('Playback', 'Loop', 'LOOP', [['toggle_loop']], [on('looping', 0, 130, 50)]),
 		back: button('Playback', 'Back 10 seconds', '-10 s', [['skip', { seconds: -10 }]]),
+		...Object.fromEntries(Array.from({ length: 8 }, (_, i) => i + 1).map((n) => [
+			`marker_${n}`, button('Playback', `Go to marker ${n}`, `GO TO\\nMARKER ${n}`, [['go_to_marker', { number: n }]]),
+		])),
 		...Object.fromEntries(Array.from({ length: 32 }, (_, i) => i + 1).map((n) => [
 			`signal_${n}`,
 			button('Channel signal', `Channel ${n}`, `${v(`ch_${n}_name`)}\\n${v(`ch_${n}_db`)}`, [], [

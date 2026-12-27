@@ -84,7 +84,9 @@ class TimeNSView: NSView {
 
     override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); needsDisplay = true; movePlayhead(PlayheadHub.shared.position) }
 
-    override func mouseDown(with e: NSEvent) { onSeek?(time(e)) }
+    /// Clicking the timeline ends any typing, so the single-key shortcuts work again.
+    func takeFocus() { window?.makeFirstResponder(nil) }
+    override func mouseDown(with e: NSEvent) { takeFocus(); onSeek?(time(e)) }
     override func scrollWheel(with e: NSEvent) {
         if e.modifierFlags.contains(.command) { timeline?.scale(by: exp(-e.scrollingDeltaY * 0.02), around: time(e)) }
         else if abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) { timeline?.pan(by: -e.scrollingDeltaX / max(bounds.width, 1) * span) }
@@ -130,7 +132,7 @@ final class LaneNSView: TimeNSView {
         while t < start + span { c.fill(CGRect(x: x(t).rounded(), y: 0, width: 1, height: bounds.height)); t += step }
         let bins = look.bins, binSeconds = look.binSeconds
         // The recorded stretch, drawn as one block in the track's colour.
-        let from = max(-6, x(0)), to = min(bounds.width + 6, x(look.length))
+        let from = max(-6, x(0)), to = min(bounds.width + 6, x(look.recording ? Double(bins.count) * binSeconds : look.length))
         if !bins.isEmpty, to > from {
             let block = CGRect(x: from, y: 1.5, width: to - from, height: bounds.height - 3)
             let shape = CGPath(roundedRect: block, cornerWidth: min(4, block.width / 2), cornerHeight: min(4, block.height / 2), transform: nil)
@@ -233,6 +235,7 @@ final class RulerNSView: TimeNSView {
     }
 
     override func mouseDown(with e: NSEvent) {
+        takeFocus()
         if let m = hit(e) {
             if e.clickCount == 2 { dragging = nil; onRename?(m) } else { dragging = (m, convert(e.locationInWindow, from: nil).x, false) }
         } else if convert(e.locationInWindow, from: nil).y < Self.flagHeight, e.clickCount == 2 { onAdd?(time(e)) }

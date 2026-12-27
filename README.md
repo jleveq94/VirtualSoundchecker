@@ -14,7 +14,9 @@ The button at the top right says **All good** or lists what needs attention. Che
 
 ## Record and soundcheck
 
-**Tracks** is the main view: one row per channel, with a waveform on the timeline.
+**Tracks** is the main view: one row per channel, with a waveform on the timeline. The **meter bridge** above it shows every input at once.
+
+Every recording also includes the 10 seconds before it was started, so a late press misses nothing. Change or turn off **Pre-record** in Settings.
 
 | Control | What it does |
 |---|---|
@@ -23,18 +25,33 @@ The button at the top right says **All good** or lists what needs attention. Che
 | Space | Play or pause |
 | M | Add a marker, while recording or playing |
 | Left and right arrows | Previous and next marker |
+| 1 to 9 | Go to that marker |
 | L | Loop between the markers around the playhead |
+| G, H, E | Zoom out, zoom in, show the whole recording |
+| Home | Return to the start |
 
-Click the timeline to move the playhead. Double-click the strip above it to add a marker. Drag a marker to move it, double-click to rename it, and right-click to delete it. Pinch or Command-scroll to zoom.
+Click the timeline to move the playhead. Double-click the strip above it to add a marker. Drag a marker to move it, double-click to rename it, and right-click to delete it. Drag along the time ruler to loop any stretch. Pinch or Command-scroll to zoom.
+
+Double-click a track name to rename it, drag its number to reorder it, and right-click for colours. **View** sets track height and waveform size. The **marker list** holds a name, a note and a colour for each marker.
+
+**Lock** ignores every click and key until you press Esc, so nobody can bump a control mid-service. Schedules and Companion keep working. Settings can lock the window for you whenever a recording runs, and can record every channel whatever is armed.
 
 When you stop recording, that recording opens on the timeline ready to play. To soundcheck, set the console's channel inputs to the USB, Dante or MADI returns from the Mac and press space. Pressing record always starts a new recording. It never records over an old one.
+
+### Listen without the console
+
+The **To console** menu sends each track back to its own channel, exactly as recorded. Choose a **stereo mix** there instead to hear everything on headphones or speakers. Each track then has a level and pan, which never affect the recording or console playback. Changing the output always pauses playback first.
+
+### Export
+
+**Export** writes a stereo mix, or a file for each track, of the whole recording, the loop, or each marker to the next. Files go to an **Exports** folder inside the recording. Starting a recording cancels an export in progress.
 
 ## What happens when something goes wrong
 
 | Event | Result |
 |---|---|
 | The drive is slow or pauses | Up to 15 seconds is held in memory and written when it recovers. |
-| The recording drive fails, fills up or is unplugged | Recording continues on the backup. With no backup, a new copy starts on the internal drive. Without a backup, expect to lose a few seconds around the failure. |
+| The recording drive fails, fills up or is unplugged | Recording continues on the backup. With no backup, a new copy starts on the internal drive, beginning at least 10 seconds in the past so nothing around the failure is lost. |
 | The console is unplugged or its driver stops | The app reconnects and continues in the same files. The outage becomes silence, so everything after it stays in time. |
 | The sample rate changes | The app restores it. If the console insists, recording continues in a new folder. |
 | The app crashes or is force-quit | A helper reopens it, repairs the files and resumes recording. |

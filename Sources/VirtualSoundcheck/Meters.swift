@@ -152,7 +152,7 @@ final class BridgeNSView: NSView, LevelDisplay, NSViewToolTipOwner {
     }
 
     private func column(_ i: Int) -> CGRect {
-        let pitch = min(34, bounds.width / CGFloat(max(1, items.count)))
+        let pitch = min(30, bounds.width / CGFloat(max(1, items.count)))
         return CGRect(x: (CGFloat(i) * pitch).rounded(), y: 0, width: max(2, ((CGFloat(i + 1) * pitch).rounded() - (CGFloat(i) * pitch).rounded()) - (pitch > 7 ? 2 : 1)), height: bounds.height)
     }
     override func layout() {
@@ -162,7 +162,8 @@ final class BridgeNSView: NSView, LevelDisplay, NSViewToolTipOwner {
         removeAllToolTips()
         for i in items.indices {
             let c = column(i)
-            bars[i].layout(CGRect(x: c.minX, y: 5, width: c.width, height: max(0, bounds.height - 19)))
+            let w = min(12, c.width)
+            bars[i].layout(CGRect(x: (c.midX - w / 2).rounded(), y: 5, width: w, height: max(0, bounds.height - 19)))
             tabs[i].frame = CGRect(x: c.minX, y: 0, width: c.width, height: 3)
             tabs[i].backgroundColor = items[i].color.cgColor
             addToolTip(c, owner: self, userData: nil)

@@ -40,16 +40,23 @@ struct RootView: View {
         .foregroundStyle(Theme.text)
         .tint(Theme.accent)
         .ignoresSafeArea(.container, edges: .top)
+        // macOS would put the cursor in the first name field, where a stray key renames a channel.
+        .onAppear { dropFocus() }
+        .onChange(of: tab) { _ in dropFocus() }
         .alert("Something needs attention", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") {}
         } message: { Text(model.errorMessage ?? "") }
+    }
+
+    private func dropFocus() {
+        for wait in [0.05, 0.4] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { NSApp.mainWindow?.makeFirstResponder(nil) } }
     }
 
     private var statusBar: some View {
         HStack(spacing: 18) {
             HStack(spacing: 2) { ForEach(Tab.allCases, id: \.self) { tabButton($0) } }
             Spacer(minLength: 8)
-            StatusReadouts()
+            ViewThatFits(in: .horizontal) { StatusReadouts(); StatusReadouts(compact: true) }
         }.padding(.horizontal, 12).frame(height: 32).background(Theme.panel)
     }
 
@@ -76,6 +83,7 @@ struct RootView: View {
 }
 
 struct StatusReadouts: View {
+    var compact = false
     @EnvironmentObject var model: AppModel
     private var s: Snapshot { model.snapshot }
 
@@ -85,7 +93,7 @@ struct StatusReadouts: View {
                 Readout(label: "Rate", value: kHz(s.sampleRate))
                 Readout(label: "Audio load", value: "\(s.audioLoad)%", color: s.audioLoad > 70 ? Theme.red : s.audioLoad > 40 ? Theme.amber : Theme.text)
             } else { Readout(label: "Audio", value: "Not connected", color: Theme.amber) }
-            if let b = s.freeBytes { Readout(label: "Free", value: ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) }
+            if !compact, let b = s.freeBytes { Readout(label: "Free", value: ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) }
             if let h = s.hoursLeft { Readout(label: "Record time left", value: left(h), color: h < 0.25 ? Theme.red : h < 1 ? Theme.amber : Theme.text) }
             Readout(label: "Pre-record", value: model.config.preRecordSeconds == 0 ? "Off" : "\(model.config.preRecordSeconds) s")
         }
@@ -160,7 +168,7 @@ struct TransportBar: View {
                 if let p = s.playback { Text("of \(clock(p.length))").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.dim) }
             }
         }
-        .padding(.horizontal, 14).frame(minWidth: 330, maxWidth: 430).frame(height: 52)
+        .padding(.horizontal, 14).frame(minWidth: 270, maxWidth: 430).frame(height: 52)
         .background(s.phase == .recording ? Color(nsColor: Theme.ns(0x35100F)) : s.phase == .waiting ? Color(nsColor: Theme.ns(0x3A2A08)) : Color.black.opacity(0.55),
                     in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(model.isRecording ? color.opacity(0.7) : Theme.line))
@@ -173,7 +181,7 @@ struct TransportBar: View {
                 .padding(.horizontal, 12).frame(height: 30)
                 .background(s.health.color.opacity(0.14), in: Capsule()).overlay(Capsule().strokeBorder(s.health.color.opacity(0.4))).contentShape(Capsule())
         }
-        .buttonStyle(.plain).fixedSize()
+        .buttonStyle(.plain)
         .popover(isPresented: $showChecks, arrowEdge: .bottom) { ChecksView() }
     }
 
@@ -268,9 +276,12 @@ struct PortMenu: View {
             Divider()
             ForEach(1..<(max(count, selection ?? 0) + 1), id: \.self) { n in Button(label(n)) { selection = n } }
         } label: { Text(selection.map(label) ?? "None").lineLimit(1) }
-        .foregroundStyle(selection.map { $0 > count } == true ? .orange : .primary)
+        .menuStyle(.borderlessButton).tint(missing ? Theme.amber : Theme.text)
+        .padding(.horizontal, 8).frame(height: 24).background(Theme.raised, in: RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(missing ? Theme.amber : Color.white.opacity(0.07)))
         .accessibilityLabel(title)
     }
+    private var missing: Bool { selection.map { $0 > count } == true }
     private func label(_ n: Int) -> String {
         let name = names.indices.contains(n - 1) ? names[n - 1] : ""
         return name.isEmpty || name == "\(n)" ? "\(n)" : "\(n)  \(name)"
@@ -295,11 +306,11 @@ struct ChannelsView: View {
             devicePicker.frame(maxWidth: 440)
             if model.snapshot.deviceConnected { Text(kHz(model.snapshot.sampleRate)).foregroundStyle(.secondary) }
             Spacer()
-            Button("Clear Clips") { model.engine.resetClips() }
+            Button("Clear Clips") { model.engine.resetClips() }.buttonStyle(PanelButton())
             Button("Name List…") {
                 names = model.config.channels.map(\.name).joined(separator: "\n")
                 showNames = true
-            }
+            }.buttonStyle(PanelButton())
             addMenu
         }
     }
@@ -317,7 +328,7 @@ struct ChannelsView: View {
     }
 
     private var addMenu: some View {
-        Menu("Add Channels") {
+        PanelMenu(title: "Add Channels", icon: "plus") {
             if let d = model.device, d.inputs > model.config.channels.count {
                 Button("All \(d.inputs) inputs") { addAll(d.inputs) }
                 Divider()

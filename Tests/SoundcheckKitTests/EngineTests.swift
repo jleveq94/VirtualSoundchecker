@@ -268,6 +268,8 @@ final class EngineTests: XCTestCase {
         boot(); until("device") { $0.deviceConnected }; usleep(3_000_000)
         call { engine.startRecording($0) }; until("two copies") { $0.phase == .recording && $0.take?.destinations.count == 2 }
         XCTAssertGreaterThan(engine.levels().position, 1.9)
+        let state = RemoteState(snap, levels: engine.levels(), channels: config.channels, now: now.value)
+        XCTAssertEqual(state.elapsed - state.sinceStart, 2, accuracy: 0.3, "a held Record button must not see an old recording")
         usleep(1_000_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(300_000)
         let a = sessions("main")[0], b = sessions("spare")[0]
         XCTAssertEqual(a.info.tracks.count, 4, "record everything ignores arming")

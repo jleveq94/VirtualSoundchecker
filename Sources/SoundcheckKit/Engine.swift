@@ -44,7 +44,9 @@ public struct DestinationStatus: Equatable, Sendable, Identifiable {
 
 public struct TakeStatus: Equatable, Sendable {
     public var title: String
+    /// The first sample, which predates the request when pre-recording.
     public var startedAt: Date
+    public var requestedAt: Date
     public var stopAt: Date?
     public var scheduled: Bool
     public var gaps: UInt32
@@ -1272,7 +1274,7 @@ public final class Engine: @unchecked Sendable {
         if let r = request {
             let t = Self.uptime()
             let live = dests.filter { $0.state == .running }
-            s.take = TakeStatus(title: r.title, startedAt: r.startedAt ?? r.date, stopAt: r.stopAt, scheduled: r.occurrence != nil,
+            s.take = TakeStatus(title: r.title, startedAt: r.startedAt ?? r.date, requestedAt: r.date, stopAt: r.stopAt, scheduled: r.occurrence != nil,
                                 gaps: live.map(\.status.gap_count).max() ?? 0, markers: live.first { $0.role != .backup }?.info?.markers ?? live.first?.info?.markers ?? [],
                                 destinations: live.map {
                 DestinationStatus(id: $0.id, role: $0.role, folder: $0.folder!.path, healthy: $0.healthy(t), bufferFill: $0.status.buffer_fill,

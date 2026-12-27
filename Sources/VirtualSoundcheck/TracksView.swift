@@ -81,12 +81,11 @@ struct TracksView: View {
     private var toolbar: some View {
         HStack(spacing: 8) {
             Button { showSessions = true } label: { Label(s.playback?.title ?? "Open Recording", systemImage: "folder.fill").lineLimit(1) }
-                .buttonStyle(PanelButton()).disabled(model.isRecording)
+                .buttonStyle(PanelButton()).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: false, vertical: true).disabled(model.isRecording)
                 .popover(isPresented: $showSessions, arrowEdge: .bottom) { SessionList { showSessions = false } }
             OutputMenu()
             if model.config.stereoMix { masterFader }
             exportButton
-            if let l = loop { loopReadout(l) }
             Spacer(minLength: 4)
             if !s.muted.isEmpty || !s.soloed.isEmpty {
                 Button("Clear M/S") { model.engine.clearSoloAndMute() }.buttonStyle(PanelButton(on: true, tint: Theme.amber)).help("Turns off every mute and solo")
@@ -100,7 +99,7 @@ struct TracksView: View {
 
     private var masterFader: some View {
         HStack(spacing: 6) {
-            Slider(value: $model.config.mixLevel, in: Channel.silence...6).controlSize(.mini).frame(width: 90).accessibilityLabel("Stereo mix level")
+            Slider(value: $model.config.mixLevel, in: Channel.silence...6).controlSize(.mini).frame(width: 70).accessibilityLabel("Stereo mix level")
             Text(decibels(model.config.mixLevel)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.dim).frame(width: 48, alignment: .leading)
                 .onTapGesture(count: 2) { model.config.mixLevel = 0 }.help("Double-click for 0 dB")
         }
@@ -124,8 +123,8 @@ struct TracksView: View {
         HStack(spacing: 10) {
             Readout(label: "In", value: clock(l.lowerBound), color: Theme.accent)
             Readout(label: "Out", value: clock(l.upperBound), color: Theme.accent)
-            Readout(label: "Length", value: clock(l.upperBound - l.lowerBound), color: Theme.accent)
-        }.padding(.leading, 6)
+            Readout(label: "Len", value: clock(l.upperBound - l.lowerBound), color: Theme.accent)
+        }
     }
 
     private var viewControls: some View {
@@ -136,7 +135,7 @@ struct TracksView: View {
                     ForEach([1.0, 1.5, 2.0, 3.0], id: \.self) { (b: Double) in Text(verbatim: String(format: "%g×", b)).tag(b) }
                 }.pickerStyle(.inline)
             } label: { Label("View", systemImage: "rectangle.split.1x2") }
-                .menuStyle(.borderlessButton).font(.system(size: 12, weight: .medium)).fixedSize().padding(.horizontal, 6)
+                .menuStyle(.borderlessButton).tint(Theme.text).font(.system(size: 12, weight: .medium)).fixedSize().padding(.horizontal, 6)
             icon("chart.bar.fill", "Meter bridge", on: showBridge) { showBridge.toggle() }
             icon("list.bullet", "Marker list", on: showMarkers) { showMarkers.toggle() }
             icon("minus.magnifyingglass", "Zoom out (G)") { timeline.zoom(in: false) }
@@ -160,7 +159,7 @@ struct TracksView: View {
     private var tracks: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Text(armedText).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim)
+                Group { if let l = loop { loopReadout(l) } else { Text(armedText).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim) } }
                     .padding(.leading, 12).frame(width: headerWidth, alignment: .leading).frame(maxHeight: .infinity).background(Theme.panel)
                 RulerView(timeline: timeline, markers: markers, canMove: s.playback != nil, loop: loop, onLoop: { model.setLoop($0, $1) }, onSeek: { model.seek($0) },
                           onAdd: { model.addMarker(at: $0) }, onRename: { newName = $0.name; renamingMarker = $0 },
@@ -428,7 +427,7 @@ struct MarkerRow: View {
             Button { model.seek(marker.seconds) } label: {
                 Text("\(number)").font(.system(size: 11, weight: .bold).monospacedDigit()).foregroundStyle(Color.black.opacity(0.8))
                     .frame(width: 24, height: 20).background(Color(nsColor: Theme.marker(marker.color)), in: RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(live).help(number < 10 ? "Go to this marker (\(number))" : "Go to this marker").accessibilityLabel("Go to \(marker.name)")
+            }.buttonStyle(.plain).allowsHitTesting(!live).help(number < 10 ? "Go to this marker (\(number))" : "Go to this marker").accessibilityLabel("Go to \(marker.name)")
             VStack(alignment: .leading, spacing: 3) {
                 TextField("Name", text: $name).font(.system(size: 12, weight: .semibold)).focused($field, equals: .name).onSubmit { field = nil }
                 TextField("Add a note", text: $note).font(.system(size: 11)).foregroundStyle(Theme.dim).focused($field, equals: .note).onSubmit { field = nil }

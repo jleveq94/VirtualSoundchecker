@@ -21,7 +21,7 @@ P
     if [[ $tab == Recording ]]; then say '{"cmd":"record","title":"Sunday 9:00"}'; sleep 8; say '{"cmd":"marker","name":"Welcome"}'; sleep 6; fi
     if [[ $tab == Tracks || $tab == Mix ]]; then
         say '{"cmd":"record","title":"Sunday 9:00"}'; sleep 4; say '{"cmd":"marker","name":"Song 2"}'; sleep 5; say '{"cmd":"marker","name":"Message"}'; sleep 4
-        say '{"cmd":"stop"}'; sleep 2; say '{"cmd":"play_latest"}'; sleep 3
+        say '{"cmd":"stop"}'; sleep 2; say '{"cmd":"play_latest"}'; sleep 1; [[ $tab == Mix ]] && say '{"cmd":"toggle_loop"}'; sleep 2
     fi
     screencapture -x "dist/screenshots/$tab.png"
     pkill -9 -f -- '--watchdog'; pkill -9 -f 'MacOS/VirtualSoundcheck$'; sleep 1

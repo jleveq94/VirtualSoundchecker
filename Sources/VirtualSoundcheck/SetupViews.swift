@@ -9,8 +9,8 @@ struct ScheduleView: View {
             HStack {
                 Text("Services record by themselves. Set the start a few minutes early.").foregroundStyle(.secondary)
                 Spacer()
-                Button("Add Weekly Service") { add(weekly: true) }
-                Button("Add One-Time Service") { add(weekly: false) }
+                Button("Add Weekly Service") { add(weekly: true) }.buttonStyle(PanelButton())
+                Button("Add One-Time Service") { add(weekly: false) }.buttonStyle(PanelButton())
             }
             if model.config.schedule.isEmpty {
                 VStack(spacing: 12) { Image(systemName: "calendar.badge.clock").font(.system(size: 40)); Text("No services yet").font(.title3) }

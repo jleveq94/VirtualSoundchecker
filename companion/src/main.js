@@ -76,7 +76,7 @@ class VirtualSoundcheck extends InstanceBase {
 				name: 'Record: stop, unless it only just started',
 				options: [],
 				callback: () => {
-					if (wantsRecording(this.state) && this.state.elapsed >= 5) this.command('stop')
+					if (wantsRecording(this.state) && (this.state.sinceStart ?? 0) >= 5) this.command('stop')
 				},
 			},
 			marker: {
@@ -101,6 +101,11 @@ class VirtualSoundcheck extends InstanceBase {
 			},
 			next_marker: simple('Playback: next marker', 'next_marker'),
 			previous_marker: simple('Playback: previous marker', 'previous_marker'),
+			go_to_marker: {
+				name: 'Playback: go to marker number',
+				options: [{ type: 'number', id: 'number', label: 'Marker', default: 1, min: 1, max: 999 }],
+				callback: (a) => this.command('go_to_marker', { number: Math.round(Number(a.options.number)) }),
+			},
 			toggle_loop: simple('Playback: toggle loop', 'toggle_loop'),
 			unload: simple('Playback: close recording', 'unload'),
 		}

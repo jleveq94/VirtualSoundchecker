@@ -54,7 +54,7 @@ export function variableValues(s) {
 }
 
 export const OFFLINE = {
-	phase: 'offline', health: 'problem', message: 'App not connected', title: '', elapsed: 0, copies: 0, markers: 0,
+	phase: 'offline', health: 'problem', message: 'App not connected', title: '', elapsed: 0, sinceStart: 0, copies: 0, markers: 0,
 	device: '', deviceConnected: false, channels: [],
 }
 

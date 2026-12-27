@@ -60,11 +60,11 @@ struct PanelMenu<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
         Menu(content: content) { Label(title, systemImage: icon).lineLimit(1) }
-            .menuStyle(.borderlessButton).font(.system(size: 12, weight: .medium))
+            .menuStyle(.borderlessButton).tint(on ? tint : Theme.text).font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 9).frame(height: 26)
             .background(on ? tint.opacity(0.3) : Theme.raised, in: RoundedRectangle(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(on ? tint.opacity(0.8) : Color.white.opacity(0.07)))
-            .fixedSize()
+            .frame(maxWidth: 210).fixedSize(horizontal: false, vertical: true)
     }
 }
 

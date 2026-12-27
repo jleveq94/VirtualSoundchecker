@@ -12,11 +12,11 @@ const entry = process.env.MODULE_DIR ? path.join(root, 'main.js') : path.join(ro
 
 test('registers, reports state and sends commands', { timeout: 20000 }, async () => {
 	const got = []
-	let phase = 'idle', elapsed = 0
+	let phase = 'idle', elapsed = 0, sinceStart = 0
 	const srv = net.createServer((s) => {
 		s.on('error', () => {})
 		s.on('data', (d) => got.push(...d.toString().trim().split('\n').map((l) => JSON.parse(l))))
-		const t = setInterval(() => s.write(JSON.stringify({ ...OFFLINE, type: 'state', phase, elapsed, health: 'ok', message: 'Ready', channels: [{ name: 'Kick', db: -9, clip: false }] }) + '\n'), 50)
+		const t = setInterval(() => s.write(JSON.stringify({ ...OFFLINE, type: 'state', phase, elapsed, sinceStart, health: 'ok', message: 'Ready', channels: [{ name: 'Kick', db: -9, clip: false }] }) + '\n'), 50)
 		s.on('close', () => clearInterval(t))
 	})
 	await new Promise((r) => srv.listen(0, '127.0.0.1', r))
@@ -43,10 +43,10 @@ test('registers, reports state and sends commands', { timeout: 20000 }, async ()
 		assert.ok(calls.setActionDefinitions && calls.setFeedbackDefinitions && calls.setPresetDefinitions)
 		await press('record', { title: 'Hi' })
 		await until('record', () => got.some((m) => m.cmd === 'record' && m.title === 'Hi'))
-		phase = 'recording'; elapsed = 1
+		phase = 'recording'; elapsed = 11; sinceStart = 1      // 10 s pre-recorded
 		await until('recording', () => values.phase === 'recording')
 		await press('stop_held')
-		elapsed = 60
+		elapsed = 60; sinceStart = 50
 		await until('later', () => values.elapsed === '0:01:00')
 		assert.ok(!got.some((m) => m.cmd === 'stop'), 'holding the button that just started must not stop')
 		await press('stop_held')

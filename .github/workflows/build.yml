@@ -37,6 +37,7 @@ jobs:
           sudo killall coreaudiod || true
           sleep 5
           VSC_LOOPBACK="BlackHole" swift test --skip-build --filter LoopbackTests
+          for i in 1 2 3 4; do VSC_LOOPBACK="BlackHole" swift test --skip-build --filter LoopbackTests; done   # temporary
   app:
     strategy:
       fail-fast: false

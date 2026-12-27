@@ -80,8 +80,8 @@ struct TracksView: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            Button { showSessions = true } label: { Label(s.playback?.title ?? "Open Recording", systemImage: "folder.fill").lineLimit(1) }
-                .buttonStyle(PanelButton()).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: false, vertical: true).disabled(model.isRecording)
+            Button { showSessions = true } label: { Label(short(s.playback?.title ?? "Open Recording"), systemImage: "folder.fill").lineLimit(1) }
+                .buttonStyle(PanelButton()).disabled(model.isRecording)
                 .popover(isPresented: $showSessions, arrowEdge: .bottom) { SessionList { showSessions = false } }
             OutputMenu()
             if model.config.stereoMix { masterFader }
@@ -209,6 +209,8 @@ struct TracksView: View {
     }
 }
 
+/// Keeps toolbars in place whatever things are called.
+func short(_ s: String) -> String { s.count > 20 ? String(s.prefix(19)) + "…" : s }
 func decibels(_ v: Double) -> String { v <= Channel.silence ? "Off" : String(format: "%+.1f dB", v) }
 
 // MARK: Track header
@@ -352,7 +354,7 @@ struct OutputMenu: View {
     private var title: String {
         guard model.config.stereoMix else { return "To console" }
         let name = players.first { $0.uid == model.config.mixDeviceUID }?.name ?? "not connected"
-        return "Stereo mix: \(name)"
+        return "Stereo mix: \(short(name))"
     }
     @ViewBuilder private func row(_ t: String, on: Bool) -> some View { if on { Label(t, systemImage: "checkmark") } else { Text(t) } }
     private func chosen(_ d: AudioDevice, _ n: Int) -> Bool { model.config.stereoMix && model.config.mixDeviceUID == d.uid && model.config.mixOutput == n }

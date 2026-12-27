@@ -64,7 +64,7 @@ struct PanelMenu<Content: View>: View {
             .padding(.horizontal, 9).frame(height: 26)
             .background(on ? tint.opacity(0.3) : Theme.raised, in: RoundedRectangle(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(on ? tint.opacity(0.8) : Color.white.opacity(0.07)))
-            .frame(maxWidth: 210).fixedSize(horizontal: false, vertical: true)
+            .fixedSize()
     }
 }
 

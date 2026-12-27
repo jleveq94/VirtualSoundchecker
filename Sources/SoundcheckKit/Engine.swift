@@ -170,6 +170,7 @@ public final class Engine: @unchecked Sendable {
     // MARK: State
     public let queue = DispatchQueue(label: "vsc.engine", qos: .userInitiated)
     private let util = DispatchQueue(label: "vsc.util", qos: .utility)
+    private let logQueue = DispatchQueue(label: "vsc.log", qos: .utility)   // `util` can block on a dead drive
     private let backend: AudioBackend
     private let support: URL
     private let fallbackFolder: String
@@ -939,7 +940,7 @@ public final class Engine: @unchecked Sendable {
                 add("backup", .warning, "Backup is on the same drive", "Choose a different drive to protect against a failure.")
             } else if let h = hoursLeft(b), h < 1 { add("backup", .warning, "Backup drive almost full", String(format: "%.1f hours free.", h)) }
             else { add("backup", .ok, "Backup copy on", b) }
-        } else { add("backup", .warning, "No backup drive", "Recordings are written to one place only.") }
+        } else { add("backup", .ok, "Backup copy off", "Choose a second drive in Settings to protect against a drive failure.") }
 
         return out + (extraChecks?() ?? [])
     }
@@ -950,7 +951,7 @@ public final class Engine: @unchecked Sendable {
         events.insert(e, at: 0)
         if events.count > 100 { events.removeLast() }
         let url = logURL
-        util.async {
+        logQueue.async {
             let line = Data("\(ISO8601DateFormatter().string(from: e.date)) [\(level)] \(text)\n".utf8)
             if let h = try? FileHandle(forWritingTo: url) { _ = try? h.seekToEnd(); try? h.write(contentsOf: line); try? h.close() }
             else { try? line.write(to: url) }

@@ -23,7 +23,7 @@ To soundcheck, set the console's channel inputs to the USB, Dante or MADI return
 | The console is unplugged or its driver stops | The app reconnects and continues in the same files. The outage becomes silence, so everything after it stays in time. |
 | The sample rate changes | The app restores it. If the console insists, recording continues in a new folder. |
 | The app crashes or is force-quit | A helper reopens it, repairs the files and resumes recording. |
-| Power is lost | Files are readable up to about the last 5 seconds. If the Mac restarts and opens the app, a scheduled service that is still under way resumes. |
+| Power is lost | Files are readable up to about the last 10 seconds. If the Mac restarts and opens the app, a scheduled service that is still under way resumes. |
 | Playback is running when a service starts | Playback stops and recording starts. Playback stays locked while recording. |
 
 Recordings never overwrite existing files, and the app never deletes one.

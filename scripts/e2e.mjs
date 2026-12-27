@@ -1,0 +1,68 @@
+// Drives the built app the way Companion does, then kills it mid-recording to prove it comes back.
+//   node scripts/e2e.mjs "dist/Virtual Soundcheck.app"
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { Client } from '../companion/src/client.js'
+
+const app = path.resolve(process.argv[2])
+const dir = mkdtempSync(path.join(tmpdir(), 'vsc-e2e-'))
+const port = 18765, main = path.join(dir, 'main'), spare = path.join(dir, 'spare')
+writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({
+	primaryFolder: main, backupFolder: spare, remotePort: port, remotePasscode: 'e2e',
+	channels: Array.from({ length: 32 }, (_, i) => ({ id: crypto.randomUUID().toUpperCase(), name: `Ch ${i + 1}`, input: i + 1, output: i + 1, armed: true })),
+}))
+const pid = () => spawnSync('pgrep', ['-f', 'MacOS/VirtualSoundcheck$']).stdout.toString().trim().split('\n').filter(Boolean).map(Number)[0]
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+let state = null, errors = []
+async function until(what, f, ms = 30000) {
+	const end = Date.now() + ms
+	while (Date.now() < end) { if (state && f(state)) { console.log('ok  ', what); return } await sleep(50) }
+	throw new Error(`timed out: ${what}; state=${JSON.stringify(state)?.slice(0, 400)} errors=${errors}`)
+}
+execFileSync('open', ['-n', '--env', 'VSC_DEMO=1', '--env', `VSC_SUPPORT_DIR=${dir}`, app])
+const c = new Client({ host: '127.0.0.1', port, passcode: 'e2e', retryMs: 300, onState: (s) => (state = s), onStatus: (s) => { if (s === 'disconnected') state = null }, onError: (e) => errors.push(e) })
+try {
+	await until('app is up and healthy', (s) => s.deviceConnected && s.channels.length === 32)
+	c.send({ cmd: 'record', title: 'E2E' })
+	await until('recording two copies', (s) => s.phase === 'recording' && s.copies === 2)
+	await until('meters move', (s) => s.channels.some((x) => x.db > -40))
+	await sleep(4000)
+	c.send({ cmd: 'marker', name: 'Song 2' })
+	await until('marker', (s) => s.markers === 1)
+	const first = pid()
+	process.kill(first, 'SIGKILL'); state = null
+	const t = Date.now()
+	await until('came back and resumed recording after SIGKILL', (s) => s.phase === 'recording' && s.title === 'E2E')
+	console.log(`     recording again ${((Date.now() - t) / 1000).toFixed(1)} s after the crash`)
+	if (pid() === first) throw new Error('same process?')
+	await sleep(2000)
+	c.send({ cmd: 'stop' })
+	await until('stopped', (s) => s.phase === 'idle')
+	const list = readdirSync(main).map((f) => ({ f, i: JSON.parse(readFileSync(path.join(main, f, 'session.json'))) }))
+	const status = list.map((x) => x.i.status).sort().join()
+	if (status !== 'complete,recovered') throw new Error(`unexpected sessions: ${status}`)
+	for (const { f, i } of list) {
+		if (i.droppedFrames) throw new Error('dropped frames')
+		for (const t of i.tracks) {
+			const h = readFileSync(path.join(main, f, t.file)), bytes = statSync(path.join(main, f, t.file)).size - 80
+			if (h.readUInt32LE(76) !== i.frames * 3 && i.status === 'complete') throw new Error('bad header')
+			if (h.readUInt32LE(76) > bytes || bytes < 48000 * 3) throw new Error(`bad length ${bytes}`)
+		}
+		console.log(`ok   ${i.status}: ${i.tracks.length} tracks, ${(i.frames / 48000).toFixed(1)} s`)
+	}
+	c.send({ cmd: 'play_latest' })
+	await until('playing', (s) => s.phase === 'playing' && s.playback.position > 0.3)
+	c.send({ cmd: 'record' })
+	await until('recording interrupts playback', (s) => s.phase === 'recording' && !s.playback)
+	c.send({ cmd: 'stop' }); await until('stopped', (s) => s.phase === 'idle')
+	const p = pid(); process.kill(p, 'SIGKILL'); state = null; await sleep(4000)
+	if (pid()) throw new Error('relaunched although nothing was recording')
+	console.log('ok   stays closed when nothing was recording')
+	console.log('end-to-end passed')
+} catch (e) {
+	console.log('::error::' + e.message)
+	if (existsSync(path.join(dir, 'events.log'))) console.log(readFileSync(path.join(dir, 'events.log'), 'utf8'))
+	process.exitCode = 1
+} finally { c.close(); const p = pid(); if (p) process.kill(p, 'SIGKILL') }

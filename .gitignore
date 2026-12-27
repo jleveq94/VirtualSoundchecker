@@ -1,0 +1,9 @@
+.build/
+build/
+dist/
+node_modules/
+.DS_Store
+*.xcodeproj
+.swiftpm/
+companion/pkg/
+companion/*.tgz

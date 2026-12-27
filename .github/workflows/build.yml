@@ -1,0 +1,70 @@
+name: Build
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Core tests under sanitizers
+        run: ./scripts/test-core.sh
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee test.log || { grep -E "error:" test.log | sort -u | head -20 | sed 's/^/::error::/'; exit 1; }
+      - name: Real CoreAudio loopback
+        run: |
+          set -o pipefail
+          brew install --cask blackhole-16ch
+          sudo killall coreaudiod || true
+          sleep 5
+          VSC_LOOPBACK="BlackHole" swift test --skip-build --filter LoopbackTests 2>&1 | tee loop.log || { grep -E "error:|devices" loop.log | head | sed 's/^/::error::/'; exit 1; }
+          echo "::notice::$(grep -E 'loopback verified' loop.log)"
+      - name: Build universal app
+        run: |
+          set -o pipefail
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then export VERSION=${GITHUB_REF_NAME#v}; fi
+          ./scripts/build-app.sh 2>&1 | tee build.log || { grep -E "error" build.log | sort -u | head -20 | sed 's/^/::error::/'; exit 1; }
+      - name: End-to-end, including a crash during recording
+        run: |
+          set -o pipefail
+          node scripts/e2e.mjs "dist/Virtual Soundcheck.app" | tee e2e.log
+          echo "::notice::$(grep 'after the crash' e2e.log)"
+      - name: Screenshots
+        continue-on-error: true
+        run: ./scripts/screenshots.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: VirtualSoundcheck-mac, path: "dist/*.dmg" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: "dist/screenshots", if-no-files-found: ignore }
+  companion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npm test && npm run package
+        working-directory: companion
+      - uses: actions/upload-artifact@v4
+        with: { name: companion-module, path: "companion/*.tgz" }
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [mac, companion]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out }
+      - run: gh release create "$GITHUB_REF_NAME" out/VirtualSoundcheck-mac/*.dmg out/companion-module/*.tgz --generate-notes -R "$GITHUB_REPOSITORY"
+        env: { GH_TOKEN: "${{ github.token }}" }

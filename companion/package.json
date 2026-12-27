@@ -1,0 +1,19 @@
+{
+	"name": "virtual-soundcheck",
+	"version": "1.0.0",
+	"description": "Bitfocus Companion module for Virtual Soundcheck",
+	"main": "src/main.js",
+	"type": "module",
+	"license": "MIT",
+	"private": true,
+	"scripts": {
+		"test": "node --test",
+		"package": "companion-module-build"
+	},
+	"dependencies": {
+		"@companion-module/base": "~1.15.1"
+	},
+	"devDependencies": {
+		"@companion-module/tools": "^2.0.0"
+	}
+}

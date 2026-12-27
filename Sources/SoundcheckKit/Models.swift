@@ -1,0 +1,166 @@
+import Foundation
+
+/// One row in the patch: a named track, the device input it records and the output it plays back to.
+/// Inputs and outputs are 1-based, as printed on every console.
+public struct Channel: Codable, Identifiable, Equatable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var input: Int?
+    public var output: Int?
+    public var armed: Bool
+
+    public init(id: UUID = UUID(), name: String, input: Int?, output: Int?, armed: Bool = true) {
+        self.id = id; self.name = name; self.input = input; self.output = output; self.armed = armed
+    }
+}
+
+/// A service that records by itself. Either repeats on weekdays or happens once.
+public struct ServiceEvent: Codable, Identifiable, Equatable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var enabled: Bool
+    /// 1 = Sunday ... 7 = Saturday. Empty means one-off on `date`.
+    public var weekdays: Set<Int>
+    public var date: Date?
+    /// Minutes after midnight, local time. A stop at or before the start means the next day.
+    public var startMinute: Int
+    public var stopMinute: Int
+
+    public init(id: UUID = UUID(), name: String, enabled: Bool = true, weekdays: Set<Int> = [],
+                date: Date? = nil, startMinute: Int, stopMinute: Int) {
+        self.id = id; self.name = name; self.enabled = enabled; self.weekdays = weekdays
+        self.date = date; self.startMinute = startMinute; self.stopMinute = stopMinute
+    }
+}
+
+public struct AppConfig: Codable, Equatable, Sendable {
+    public var deviceUID: String?
+    public var deviceName: String?
+    /// nil plays back through the recording device, which is what nearly every console wants.
+    public var playbackDeviceUID: String?
+    /// nil follows whatever rate the console is clocked at.
+    public var sampleRate: Double?
+    public var bitDepth = 24
+    public var channels: [Channel] = []
+    public var primaryFolder = AppConfig.defaultFolder
+    public var backupFolder: String?
+    public var schedule: [ServiceEvent] = []
+    public var remoteEnabled = true
+    public var remotePort: UInt16 = 8765
+    public var remoteAllowNetwork = false
+    public var remotePasscode = ""
+    public var keepAwake = true
+
+    public static var defaultFolder: String {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music/Virtual Soundcheck").path
+    }
+
+    public init() {}
+
+    // Every key is optional so a settings file from any other version still loads.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func get<T: Decodable>(_ k: CodingKeys, _ fallback: T) throws -> T { try c.decodeIfPresent(T.self, forKey: k) ?? fallback }
+        deviceUID = try c.decodeIfPresent(String.self, forKey: .deviceUID)
+        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName)
+        playbackDeviceUID = try c.decodeIfPresent(String.self, forKey: .playbackDeviceUID)
+        sampleRate = try c.decodeIfPresent(Double.self, forKey: .sampleRate)
+        bitDepth = try get(.bitDepth, 24)
+        channels = try get(.channels, [])
+        primaryFolder = try get(.primaryFolder, AppConfig.defaultFolder)
+        backupFolder = try c.decodeIfPresent(String.self, forKey: .backupFolder)
+        schedule = try get(.schedule, [])
+        remoteEnabled = try get(.remoteEnabled, true)
+        remotePort = try get(.remotePort, 8765)
+        remoteAllowNetwork = try get(.remoteAllowNetwork, false)
+        remotePasscode = try get(.remotePasscode, "")
+        keepAwake = try get(.keepAwake, true)
+    }
+
+    /// Adds channels one-to-one after the highest input in use.
+    public mutating func addChannels(_ count: Int) {
+        let next = (channels.compactMap(\.input).max() ?? 0) + 1
+        for n in next..<(next + max(0, count)) { channels.append(Channel(name: "Ch \(n)", input: n, output: n)) }
+    }
+
+    /// Renames channels in order from pasted text (one name per line, or a comma/tab separated row).
+    public mutating func applyNames(_ text: String) {
+        let names = text.components(separatedBy: CharacterSet(charactersIn: "\n\r\t,"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        for (i, name) in names.enumerated() {
+            if i >= channels.count { addChannels(1) }
+            channels[i].name = name
+        }
+    }
+}
+
+public struct Marker: Codable, Equatable, Sendable {
+    public var name: String
+    public var seconds: Double
+    public init(name: String, seconds: Double) { self.name = name; self.seconds = seconds }
+}
+
+/// Stored as `session.json` beside the audio.
+public struct SessionInfo: Codable, Equatable, Sendable {
+    public enum Status: String, Codable, Sendable { case recording, complete, recovered, incomplete }
+    public enum Role: String, Codable, Sendable { case primary, backup, fallback }
+    public struct Track: Codable, Equatable, Sendable {
+        public var channelID: UUID
+        public var name: String
+        public var file: String
+        public var input: Int?
+        public var output: Int?
+        public var peakDB: Double?
+        public var clips: UInt64?
+    }
+    public var version = 1
+    public var takeID: UUID
+    public var role: Role
+    public var title: String
+    public var startDate: Date
+    public var sampleRate: Double
+    public var bitDepth: Int
+    public var status: Status
+    public var frames: UInt64
+    public var tracks: [Track]
+    public var markers: [Marker] = []
+    public var droppedFrames: UInt64 = 0
+    public var gapCount: UInt32 = 0
+    public var gapFrames: UInt64 = 0
+
+    public var duration: Double { sampleRate > 0 ? Double(frames) / sampleRate : 0 }
+}
+
+public enum JSON {
+    public static let encoder: JSONEncoder = {
+        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]; return e
+    }()
+    public static let decoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
+}
+
+/// Settings on disk. The previous good copy is always kept.
+public final class ConfigStore: @unchecked Sendable {
+    public let directory: URL
+    private var file: URL { directory.appendingPathComponent("settings.json") }
+    private var backup: URL { directory.appendingPathComponent("settings.backup.json") }
+
+    public init(directory: URL) {
+        self.directory = directory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    public func load() -> AppConfig {
+        for url in [file, backup] {
+            if let d = try? Data(contentsOf: url), let c = try? JSON.decoder.decode(AppConfig.self, from: d) { return c }
+        }
+        return AppConfig()
+    }
+
+    public func save(_ config: AppConfig) throws {
+        let data = try JSON.encoder.encode(config)
+        if let old = try? Data(contentsOf: file), old != data, (try? JSON.decoder.decode(AppConfig.self, from: old)) != nil {
+            try? old.write(to: backup, options: .atomic)
+        }
+        try data.write(to: file, options: .atomic)
+    }
+}

@@ -1,0 +1,242 @@
+import CEngine
+import XCTest
+@testable import SoundcheckKit
+
+final class Box<T>: @unchecked Sendable {
+    private let l = NSLock(); private var v: T
+    init(_ v: T) { self.v = v }
+    var value: T { get { l.lock(); defer { l.unlock() }; return v } set { l.lock(); v = newValue; l.unlock() } }
+}
+
+final class EngineTests: XCTestCase {
+    var dir: URL!
+    var sim: SimulatedBackend!
+    var config: AppConfig!
+    var now: Box<Date>!
+    var engine: Engine!
+
+    override func setUp() {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("vsc-\(UUID().uuidString)")
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        sim = SimulatedBackend(channels: 8)
+        config = AppConfig()
+        config.deviceUID = SimulatedBackend.uid
+        config.primaryFolder = dir.appendingPathComponent("main").path
+        config.addChannels(4)
+        now = Box(Date())
+    }
+    override func tearDown() {
+        if let engine { let e = expectation(description: "down"); engine.shutdown { e.fulfill() }; wait(for: [e], timeout: 25) }
+        engine = nil
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    func boot() {
+        let now = self.now!
+        engine = Engine(config: config, backend: sim, supportDirectory: dir.appendingPathComponent("support"),
+                        fallbackFolder: dir.appendingPathComponent("fallback").path, clock: { now.value })
+        engine.start()
+    }
+    var snap: Snapshot {
+        let b = Box(Snapshot()), s = DispatchSemaphore(value: 0)
+        engine.snapshot { b.value = $0; s.signal() }; s.wait(); return b.value
+    }
+    func until(_ what: String, _ t: Double = 15, file: StaticString = #filePath, line: UInt = #line, _ f: (Snapshot) -> Bool) {
+        let end = Date().addingTimeInterval(t)
+        while Date() < end { if f(snap) { return }; usleep(30_000) }
+        XCTFail("timed out: \(what)  phase=\(snap.phase) \(snap.events.map(\.text))", file: file, line: line)
+    }
+    @discardableResult func call(_ f: (@escaping Engine.Completion) -> Void) -> String? {
+        let b = Box<String?>(nil), s = DispatchSemaphore(value: 0)
+        f { b.value = $0; s.signal() }; s.wait(); return b.value
+    }
+    func sessions(_ root: String) -> [SavedSession] { SessionLibrary.list(roots: [dir.appendingPathComponent(root).path]) }
+    func assertAudio(_ s: SavedSession, minSeconds: Double, file: StaticString = #filePath, line: UInt = #line) {
+        for t in s.info.tracks {
+            var i = vsc_wav_info()
+            XCTAssertEqual(vsc_wav_read_info(s.folder.appendingPathComponent(t.file).path, &i), 0, t.file, file: file, line: line)
+            XCTAssertEqual(i.frames, s.info.frames, file: file, line: line)
+            XCTAssertGreaterThan(Double(i.frames) / 48000, minSeconds, file: file, line: line)
+        }
+    }
+
+    func testRecordsTwoCopiesWithMarkers() {
+        config.backupFolder = dir.appendingPathComponent("spare").path
+        config.channels[1].armed = false
+        boot()
+        XCTAssertNil(call { engine.startRecording(title: "Sunday / 9am", $0) })
+        until("two copies") { $0.phase == .recording && $0.take?.destinations.count == 2 }
+        usleep(1_000_000)
+        XCTAssertNil(call { engine.addMarker(name: "Sermon", $0) })
+        XCTAssertNotNil(call { engine.play($0) }, "playback must be locked while recording")
+        XCTAssertNotNil(call { engine.extend(minutes: 5, $0) })
+        usleep(500_000)
+        call { engine.stopRecording($0) }
+        until("closed") { $0.phase == .idle }
+        usleep(200_000)
+        for root in ["main", "spare"] {
+            let s = sessions(root)
+            XCTAssertEqual(s.count, 1)
+            XCTAssertEqual(s[0].info.status, .complete)
+            XCTAssertEqual(s[0].info.tracks.map(\.name), ["Ch 1", "Ch 3", "Ch 4"])
+            XCTAssertEqual(s[0].info.markers.first?.name, "Sermon")
+            XCTAssertGreaterThan(s[0].info.markers[0].seconds, 0.8)
+            XCTAssertNotNil(s[0].info.tracks[0].peakDB)
+            XCTAssertEqual(s[0].info.droppedFrames, 0)
+            assertAudio(s[0], minSeconds: 1.3)
+        }
+        XCTAssertEqual(SessionLibrary.list(roots: [config.primaryFolder, config.backupFolder!]).count, 1)
+    }
+
+    func testUnplugAndReplugStaysOnTheClock() {
+        boot(); call { engine.startRecording($0) }
+        until("recording") { $0.phase == .recording }
+        let began = Date()
+        usleep(500_000); sim.setPresent(false)
+        until("noticed") { $0.phase == .waiting && $0.health == .problem }
+        usleep(1_500_000); sim.setPresent(true)
+        until("back") { $0.phase == .recording }
+        usleep(500_000)
+        let wall = Date().timeIntervalSince(began)
+        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(200_000)
+        let s = sessions("main")
+        XCTAssertEqual(s.count, 1, "same files continue")
+        XCTAssertEqual(s[0].info.gapCount, 1)
+        XCTAssertEqual(s[0].info.duration, wall, accuracy: 0.4)
+    }
+
+    func testFrozenDriverIsRestarted() {
+        boot(); call { engine.startRecording($0) }
+        until("recording") { $0.phase == .recording }
+        sim.setFrozen(true); until("noticed") { $0.phase == .waiting }
+        sim.setFrozen(false); until("back") { $0.phase == .recording }
+    }
+
+    func testSampleRateChangeContinuesInNewFolder() {
+        boot(); call { engine.startRecording($0) }
+        until("recording") { $0.phase == .recording }
+        usleep(400_000); sim.setRate(96000)
+        until("again") { $0.phase == .recording && $0.sampleRate == 96000 && $0.take?.destinations.count == 1 }
+        usleep(400_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(200_000)
+        XCTAssertEqual(Set(sessions("main").map(\.info.sampleRate)), [48000, 96000])
+        XCTAssertTrue(sessions("main").allSatisfy { $0.info.status == .complete })
+    }
+
+    func testUnusableFolderFallsBack() throws {
+        try Data().write(to: dir.appendingPathComponent("main"))      // a file where the folder should be
+        boot(); call { engine.startRecording($0) }
+        until("fallback") { $0.phase == .recording && $0.take?.destinations.first?.role == .fallback }
+    }
+
+    func testDriveFailureMidRecordingFallsBack() {
+        boot(); call { engine.startRecording($0) }
+        until("recording") { $0.phase == .recording }
+        usleep(2_500_000); engine.injectFault(role: .primary, stall: false, error: ENOSPC)
+        until("fallback") { $0.phase == .recording && $0.take?.destinations.first?.role == .fallback }
+        usleep(1_500_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(200_000)
+        XCTAssertEqual(sessions("main").first?.info.status, .incomplete)
+        assertAudio(sessions("fallback")[0], minSeconds: 1)
+    }
+
+    func testHungDriveGetsASecondCopyAndMayRecover() {
+        boot(); call { engine.startRecording($0) }
+        until("recording") { $0.phase == .recording }
+        engine.injectFault(role: .primary, stall: true, error: 0)
+        until("fallback") { $0.take?.destinations.contains { $0.role == .fallback && $0.healthy } == true }
+        engine.injectFault(role: .primary, stall: false, error: 0)
+        until("both") { $0.take?.destinations.filter(\.healthy).count == 2 }
+        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(200_000)
+        XCTAssertEqual(sessions("main").first?.info.status, .complete)
+        XCTAssertEqual(sessions("main").first?.info.droppedFrames, 0, "the buffer covered the stall")
+    }
+
+    private func event(_ from: Double, _ to: Double) -> ServiceEvent {
+        // Minutes relative to noon today, with the fake clock starting at noon.
+        ServiceEvent(name: "Service", date: now.value, startMinute: 720 + Int(from), stopMinute: 720 + Int(to))
+    }
+    private func noon() { now.value = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())! }
+
+    func testScheduleStartsExtendsAndStops() {
+        noon(); config.schedule = [event(10, 60)]; boot()
+        until("next") { $0.next?.name == "Service" }
+        XCTAssertEqual(snap.phase, .idle)
+        now.value += 600; until("started") { $0.phase == .recording && $0.take?.scheduled == true }
+        XCTAssertNil(call { engine.extend(minutes: 15, $0) })
+        now.value += 50 * 60 + 5; usleep(600_000)
+        XCTAssertEqual(snap.phase, .recording, "extended past the original stop")
+        now.value += 15 * 60; until("stopped") { $0.phase == .idle }; usleep(200_000)
+        XCTAssertEqual(sessions("main").first?.info.title, "Service")
+    }
+
+    func testStoppingByHandIsRespected() {
+        noon(); config.schedule = [event(-5, 60)]; boot()
+        until("late start") { $0.phase == .recording }
+        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }
+        usleep(1_000_000); XCTAssertEqual(snap.phase, .idle)
+    }
+
+    func testManualRecordingIsNotStoppedBySchedule() {
+        noon(); config.schedule = [event(5, 10)]; boot()
+        call { engine.startRecording($0) }; until("recording") { $0.phase == .recording }
+        now.value += 11 * 60; usleep(600_000); XCTAssertEqual(snap.phase, .recording)
+    }
+
+    func testScheduledStartWaitsForDevice() {
+        noon(); config.schedule = [event(-1, 60)]; sim.setPresent(false); boot()
+        until("waiting") { $0.phase == .waiting && $0.health == .problem }
+        sim.setPresent(true); until("recording") { $0.phase == .recording }
+    }
+
+    func testScheduleInterruptsPlayback() {
+        noon(); boot()
+        call { engine.startRecording($0) }; until("recording") { $0.phase == .recording }
+        usleep(700_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(200_000)
+        XCTAssertNil(call { engine.loadLatest(play: true, $0) })
+        XCTAssertNil(call { engine.toggleLoop($0) })
+        until("moving") { $0.phase == .playing && ($0.playback?.position ?? 0) > 0.1 }
+        config.schedule = [event(-1, 30)]; engine.update(config: config)
+        until("recording wins") { $0.phase == .recording && $0.playback == nil }
+    }
+
+    func testResumesAfterCrash() throws {
+        // What a crash leaves behind: a resume file and a session with a stale header.
+        let support = dir.appendingPathComponent("support"), old = dir.appendingPathComponent("main/old")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let hb = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-20))
+        try Data(#"{"title":"Easter","heartbeat":"\#(hb)"}"#.utf8).write(to: support.appendingPathComponent("active-recording.json"))
+        var err: Int32 = 0
+        var cfg = vsc_recorder_config(sample_rate: 48000, bits: 24, track_count: 1, buffer_seconds: 1, sync_interval_ms: 1000)
+        let path = old.appendingPathComponent("01 Kick.wav").path
+        path.withCString { p in let r = vsc_recorder_create(&cfg, [p], [0], &err); vsc_recorder_release(r) }
+        usleep(200_000)
+        let h = try FileHandle(forWritingTo: URL(fileURLWithPath: path)); try h.seekToEnd(); try h.write(contentsOf: Data(count: 48000 * 3)); try h.close()
+        let info = SessionInfo(takeID: UUID(), role: .primary, title: "Easter", startDate: Date().addingTimeInterval(-60), sampleRate: 48000, bitDepth: 24,
+                               status: .recording, frames: 0, tracks: [.init(channelID: UUID(), name: "Kick", file: "01 Kick.wav", input: 1, output: 1)])
+        try SessionLibrary.write(info, to: old)
+        boot()
+        until("resumed") { $0.phase == .recording && $0.take?.title == "Easter" }
+        until("repaired") { _ in SessionLibrary.read(old)?.info.status == .recovered }
+        XCTAssertEqual(SessionLibrary.read(old)?.info.frames, 48000)
+    }
+
+    func testRemoteRules() {
+        boot()
+        let out = Box<[String]>([])
+        func session(_ pass: String) -> RemoteSession { RemoteSession(engine: engine, passcode: pass) { d in out.value += [String(decoding: d, as: UTF8.self)] } }
+        XCTAssertFalse(session("").receive(Data("POST / HTTP/1.1\r\n\r\n{\"cmd\":\"record\"}\n".utf8)))
+        XCTAssertFalse(session("abc").receive(Data("{\"cmd\":\"record\"}\n".utf8)))
+        XCTAssertFalse(session("abc").receive(Data("{\"cmd\":\"hello\",\"passcode\":\"x\"}\n".utf8)))
+        XCTAssertFalse(session("").receive(Data(count: 70000)))
+        usleep(300_000); XCTAssertEqual(snap.phase, .idle)
+        let s = session("abc")
+        XCTAssertTrue(s.receive(Data("{\"cmd\":\"hello\",\"passcode\":\"abc\"}\n{\"cmd\":\"rec".utf8)))
+        XCTAssertTrue(s.receive(Data("ord\",\"title\":\"Remote\"}\n".utf8)))
+        until("remote start") { $0.phase == .recording && $0.take?.title == "Remote" }
+        XCTAssertTrue(s.receive(Data("{\"cmd\":\"dance\"}\n".utf8)))
+        XCTAssertTrue(out.value.last!.contains("Unknown command"))
+        let state = RemoteState(snap, levels: engine.levels(), channels: config.channels, now: now.value)
+        XCTAssertEqual(state.channels.count, 4); XCTAssertEqual(state.copies, 1)
+        XCTAssertTrue(String(decoding: JSON.line(state), as: UTF8.self).contains("\"phase\":\"recording\""))
+    }
+}

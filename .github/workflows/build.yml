@@ -20,7 +20,11 @@ jobs:
       - name: Core tests under sanitizers
         run: ./scripts/test-core.sh
   engine:
-    runs-on: macos-15
+    # The app ships for both processors, so both are tested on real hardware.
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -34,7 +38,10 @@ jobs:
           sleep 5
           VSC_LOOPBACK="BlackHole" swift test --skip-build --filter LoopbackTests
   app:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -52,10 +59,11 @@ jobs:
         continue-on-error: true
         run: ./scripts/screenshots.sh
       - uses: actions/upload-artifact@v4
+        if: matrix.os == 'macos-15'
         with: { name: VirtualSoundcheck-mac, path: "dist/*.dmg" }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: screenshots, path: "dist/screenshots", if-no-files-found: ignore }
+        with: { name: "screenshots-${{ matrix.os }}", path: "dist/screenshots", if-no-files-found: ignore }
   companion:
     runs-on: ubuntu-latest
     steps:

@@ -98,7 +98,7 @@ If Companion runs on another computer, turn on **Allow other computers on the ne
 
 ## Install a build
 
-Each push builds the app on GitHub: open **Actions**, choose the latest run, and download **VirtualSoundchecker-mac** and **companion-module**. Pushing a tag such as `v1.0.0` publishes both as a release.
+Each push builds the app on GitHub: open **Actions**, choose the latest run, and download **VirtualSoundchecker-mac** and **companion-module**. Pushing a tag such as `v1.1.0`, or publishing a release with a new tag on GitHub, builds both, names the files after the version and attaches them. The title and notes are filled in from [CHANGELOG.md](CHANGELOG.md) unless you type your own.
 
 These builds are not notarized by Apple. The first time, macOS blocks the app: open **System Settings, Privacy & Security** and choose **Open Anyway**. macOS may also ask for microphone access again after each update. A paid Apple Developer ID removes both; pass it to the build script as `SIGN_IDENTITY` and notarize the result.
 

@@ -49,9 +49,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Build universal app
-        run: |
-          if [[ $GITHUB_REF == refs/tags/v* ]]; then export VERSION=${GITHUB_REF_NAME#v}; fi
-          ./scripts/build-app.sh
+        run: ./scripts/build-app.sh
       - name: End-to-end, including a crash during recording
         run: node scripts/e2e.mjs "dist/Virtual Soundchecker.app"
       - name: Screenshots
@@ -68,9 +66,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }      # file names carry the version, taken from the tags
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci && npm test && npm run package && mkdir ../unpacked && tar xzf *.tgz -C ../unpacked && MODULE_DIR=../unpacked/pkg node --test test/host.test.js
+      - run: npm ci && npm test && ../scripts/package-companion.sh && mkdir ../unpacked && tar xzf *.tgz -C ../unpacked && MODULE_DIR=../unpacked/pkg node --test test/host.test.js
         working-directory: companion
       - uses: actions/upload-artifact@v4
         with: { name: companion-module, path: "companion/*.tgz" }
@@ -80,9 +79,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }      # the notes compare with the previous tag
       - uses: actions/download-artifact@v4
         with: { path: out }
-      - run: |      # the release may already exist, if it was published on the website
-          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes -R "$GITHUB_REPOSITORY"
-          gh release upload "$GITHUB_REF_NAME" out/VirtualSoundchecker-mac/*.dmg out/companion-module/*.tgz --clobber -R "$GITHUB_REPOSITORY"
+      - run: ./scripts/release.sh "$GITHUB_REF_NAME" out/VirtualSoundchecker-mac/*.dmg out/companion-module/*.tgz
         env: { GH_TOKEN: "${{ github.token }}" }

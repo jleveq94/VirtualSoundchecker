@@ -1,0 +1,18 @@
+# Changelog
+
+Release titles and notes on GitHub are made from this file. The newest changes go under **Next**, with a short title after the colon.
+
+## Next: Easier downloads
+
+- The app and Companion module files now carry the version in their names.
+
+## 1.0.0: First release
+
+- Records every channel of a console to separate WAV files, with an optional second copy on a backup drive.
+- Plays a recording back to the console for virtual soundcheck, or as a stereo mix on any output.
+- Timeline with waveforms, markers and looping, and arm, solo and mute on every track.
+- Schedule that starts and stops recording at service times.
+- Pre-record, so a late press misses nothing.
+- Reconnects and keeps recording in the same files if the console drops out, and recovers recordings after a crash.
+- Warns when no audio is arriving, for example when Dante is not routed to the Mac.
+- Companion module for Stream Deck and other button panels.

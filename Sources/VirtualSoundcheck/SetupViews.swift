@@ -37,7 +37,7 @@ struct ScheduleView: View {
                             edit(e) { if on { if $0.weekdays.count > 1 { $0.weekdays.remove(d) } } else { $0.weekdays.insert(d) } }
                         }
                         .buttonStyle(.plain).frame(width: 25, height: 25)
-                        .background(on ? Color.accentColor : .white.opacity(0.09), in: Circle())
+                        .background(on ? Theme.accent : Theme.raised, in: Circle())
                         .accessibilityLabel(Calendar.current.weekdaySymbols[d - 1]).accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
@@ -49,7 +49,7 @@ struct ScheduleView: View {
             Button { model.config.schedule.removeAll { $0.id == e.id } } label: { Image(systemName: "trash") }.buttonStyle(.plain).foregroundStyle(.secondary)
                 .accessibilityLabel("Remove \(e.name)")
         }
-        .padding(12).background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9)).opacity(e.enabled ? 1 : 0.6)
+        .padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line)).opacity(e.enabled ? 1 : 0.6)
     }
 
     private func add(weekly: Bool) {
@@ -77,13 +77,14 @@ struct SettingsView: View {
     var body: some View {
         Form {
             recordings.disabled(busy)
+            safety.disabled(busy)
             audio.disabled(busy)
-            Section("Reliability") {
+            Section("This Mac") {
                 Toggle("Keep this Mac awake", isOn: $model.config.keepAwake)
                 Toggle("Open at login", isOn: $model.launchAtLogin)
             }
             remote
-        }.formStyle(.grouped)
+        }.formStyle(.grouped).scrollContentBackground(.hidden)
     }
 
     private func pickPrimary() { if let f = model.chooseFolder("Choose where recordings are saved") { model.config.primaryFolder = f } }
@@ -100,6 +101,19 @@ struct SettingsView: View {
                 LabeledContent("Backup copy") { Button("Choose Backup Drive…", action: pickBackup) }
             }
             if let h = model.snapshot.hoursLeft { LabeledContent("Space left", value: hours(h)) }
+        }
+    }
+
+    private var safety: some View {
+        Section("When recording") {
+            Picker("Pre-record", selection: $model.config.preRecordSeconds) {
+                Text("Off").tag(0)
+                ForEach([5, 10, 20, 30, 60], id: \.self) { (n: Int) in Text("\(n) seconds").tag(n) }
+            }
+            Text("Every recording also includes the audio from just before it was started, so a late press misses nothing.")
+                .font(.callout).foregroundStyle(.secondary)
+            Toggle("Record every channel, even if it is not armed", isOn: $model.config.recordEverything)
+            Toggle("Lock the window while recording", isOn: $model.config.lockWhileRecording)
         }
     }
 

@@ -2,7 +2,7 @@ import SoundcheckKit
 import SwiftUI
 
 extension Check.Level {
-    var color: Color { switch self { case .ok: .green; case .warning: .orange; case .problem: .red } }
+    var color: Color { switch self { case .ok: Theme.green; case .warning: Theme.amber; case .problem: Theme.red } }
     var symbol: String {
         switch self { case .ok: "checkmark.circle.fill"; case .warning: "exclamationmark.triangle.fill"; case .problem: "xmark.octagon.fill" }
     }
@@ -21,77 +21,179 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderView()
-            Divider()
-            Picker("Section", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 460).padding(10)
+            TransportBar()
+            Rectangle().fill(Theme.line).frame(height: 1)
+            statusBar
+            Rectangle().fill(Theme.line).frame(height: 1)
             Group {
                 switch tab {
-                case .tracks: TracksView { tab = .setup }
+                case .tracks: TracksView(timeline: model.timeline) { tab = .setup }
                 case .setup: ChannelsView()
                 case .schedule: ScheduleView()
                 case .settings: SettingsView()
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .allowsHitTesting(!model.locked)
+        .overlay { if model.locked { lockScreen } }
+        .background(Theme.back)
+        .foregroundStyle(Theme.text)
+        .tint(Theme.accent)
+        .ignoresSafeArea(.container, edges: .top)
         .alert("Something needs attention", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") {}
         } message: { Text(model.errorMessage ?? "") }
     }
+
+    private var statusBar: some View {
+        HStack(spacing: 18) {
+            HStack(spacing: 2) { ForEach(Tab.allCases, id: \.self) { tabButton($0) } }
+            Spacer(minLength: 8)
+            StatusReadouts()
+        }.padding(.horizontal, 12).frame(height: 32).background(Theme.panel)
+    }
+
+    private func tabButton(_ t: Tab) -> some View {
+        let on: Bool = tab == t
+        return Button { tab = t } label: {
+            Text(t.rawValue).font(.system(size: 12, weight: .semibold)).foregroundStyle(on ? Theme.text : Theme.dim)
+                .padding(.horizontal, 12).frame(height: 32)
+                .overlay(alignment: .bottom) { Rectangle().fill(on ? Theme.accent : .clear).frame(height: 2) }
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var lockScreen: some View {
+        ZStack(alignment: .bottom) {
+            Shield()
+            Button { model.locked = false } label: {
+                Label("Locked. Press Esc or click here to unlock.", systemImage: "lock.fill")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.black.opacity(0.85))
+                    .padding(.horizontal, 18).padding(.vertical, 10).background(Theme.amber, in: Capsule()).contentShape(Capsule())
+            }.buttonStyle(.plain).padding(.bottom, 22).shadow(radius: 12)
+        }
+    }
 }
 
-// MARK: Header
+struct StatusReadouts: View {
+    @EnvironmentObject var model: AppModel
+    private var s: Snapshot { model.snapshot }
 
-struct HeaderView: View {
+    var body: some View {
+        HStack(spacing: 18) {
+            if s.deviceConnected {
+                Readout(label: "Rate", value: kHz(s.sampleRate))
+                Readout(label: "Audio load", value: "\(s.audioLoad)%", color: s.audioLoad > 70 ? Theme.red : s.audioLoad > 40 ? Theme.amber : Theme.text)
+            } else { Readout(label: "Audio", value: "Not connected", color: Theme.amber) }
+            if let b = s.freeBytes { Readout(label: "Free", value: ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) }
+            if let h = s.hoursLeft { Readout(label: "Record time left", value: left(h), color: h < 0.25 ? Theme.red : h < 1 ? Theme.amber : Theme.text) }
+            Readout(label: "Pre-record", value: model.config.preRecordSeconds == 0 ? "Off" : "\(model.config.preRecordSeconds) s")
+        }
+    }
+    private func left(_ h: Double) -> String { h > 99 ? "99 h+" : String(format: "%d:%02d", Int(h), Int(h * 60) % 60) }
+}
+
+// MARK: Transport
+
+struct TransportBar: View {
     @EnvironmentObject var model: AppModel
     @State private var showChecks = false
     private var s: Snapshot { model.snapshot }
 
     var body: some View {
-        HStack(spacing: 18) {
-            Button { if model.isRecording { model.confirmStop() } else { model.record() } } label: {
-                ZStack {
-                    Circle().stroke(.secondary.opacity(0.5), lineWidth: 3)
-                    if model.isRecording { RoundedRectangle(cornerRadius: 5).fill(.red).padding(19) }
-                    else { Circle().fill(.red).padding(7) }
-                }.frame(width: 62, height: 62).contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(model.isRecording ? "Stop recording" : "Start recording")
-            .help(model.isRecording ? "Stop recording" : "Start recording")
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(headline).font(.title2.weight(.semibold)).foregroundStyle(headlineColor)
-                Text(subline).foregroundStyle(.secondary).lineLimit(1)
-            }
-            if let t = s.take {
-                Text(clock(Date().timeIntervalSince(t.startedAt)))
-                    .font(.system(size: 38, weight: .medium, design: .rounded)).monospacedDigit().padding(.leading, 8)
-                Button { model.marker() } label: { Label("Marker", systemImage: "bookmark") }.help("Marks this moment, for example the start of a song")
-                if t.stopAt != nil { Button("+15 min") { model.extend() }.help("Keep recording 15 minutes past the scheduled stop") }
-            }
-            Spacer()
-            Button { showChecks.toggle() } label: {
-                Label(healthText, systemImage: s.health.symbol).foregroundStyle(s.health.color).font(.headline)
-            }
-            .buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 9)
-            .background(s.health.color.opacity(0.14), in: Capsule())
-            .popover(isPresented: $showChecks, arrowEdge: .bottom) { ChecksView() }
+        HStack(spacing: 14) {
+            transport
+            recordButton
+            display
+            Button { model.marker() } label: { Label("Marker", systemImage: "bookmark.fill") }.buttonStyle(PanelButton())
+                .disabled(s.take == nil && s.playback == nil).help("Marks this moment, for example the start of a song (M)")
+            if s.take?.stopAt != nil { Button("+15 min") { model.extend() }.buttonStyle(PanelButton()).help("Keep recording 15 minutes past the scheduled stop") }
+            Spacer(minLength: 0)
+            Button { model.locked = true } label: { Label("Lock", systemImage: "lock.fill") }.buttonStyle(PanelButton())
+                .help("Ignores clicks and keys until you unlock it. Schedules and Companion keep working.")
+            health
         }
-        .padding(16)
-        .background(model.isRecording ? (s.phase == .recording ? Color.red.opacity(0.12) : Color.orange.opacity(0.18)) : .clear)
+        .padding(.leading, 86).padding(.trailing, 14)       // the window's own buttons sit at the left
+        .frame(height: 68)
+        .background(LinearGradient(colors: [Theme.raised, Theme.panel], startPoint: .top, endPoint: .bottom))
     }
 
+    private var transport: some View {
+        let playing: Bool = s.phase == .playing, loop: Bool = s.playback?.loop ?? false
+        return HStack(spacing: 4) {
+            key("backward.end.fill", "Return to start (Home)") { model.seek(0) }
+            key("backward.fill", "Previous marker (left arrow)") { model.timeline.follow = true; model.engine.jumpMarker(forward: false) }
+            key(playing ? "pause.fill" : "play.fill", playing ? "Pause (space)" : "Play (space)", on: playing, tint: Theme.green) { model.timeline.follow = true; model.playPause() }
+            key("forward.fill", "Next marker (right arrow)") { model.timeline.follow = true; model.engine.jumpMarker(forward: true) }
+            key("repeat", "Loop between the markers around the playhead (L). Drag along the ruler to loop any stretch.", on: loop) { model.toggleLoop() }
+        }.disabled(s.playback == nil)
+    }
+    private func key(_ icon: String, _ help: String, on: Bool = false, tint: Color = Theme.accent, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: 13, weight: .semibold)).frame(height: 34) }
+            .buttonStyle(TransportKey(on: on, tint: tint)).help(help).accessibilityLabel(help)
+    }
+
+    private var recordButton: some View {
+        Button { if model.isRecording { model.confirmStop() } else { model.record() } } label: {
+            ZStack {
+                Circle().fill(Color.black.opacity(0.35))
+                Circle().strokeBorder(Theme.red.opacity(model.isRecording ? 1 : 0.55), lineWidth: 2)
+                if model.isRecording { RoundedRectangle(cornerRadius: 3).fill(Theme.red).frame(width: 18, height: 18) }
+                else { Circle().fill(Theme.red).padding(6) }
+                if model.config.recordEverything, !model.isRecording { Image(systemName: "bolt.fill").font(.system(size: 14, weight: .bold)).foregroundStyle(.white) }
+            }.frame(width: 48, height: 48).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.isRecording ? "Stop recording" : "Start recording")
+        .help(model.isRecording ? "Stop recording" : model.config.recordEverything ? "Record every channel" : "Record the armed channels")
+    }
+
+    /// The counter and what is happening, readable from across the room.
+    private var display: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(headline).font(.system(size: 13, weight: .bold)).foregroundStyle(color)
+                Text(subline).font(.system(size: 11)).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.tail)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: 0) {
+                Text(counter).font(.system(size: 27, weight: .medium, design: .monospaced)).foregroundStyle(color).fixedSize()
+                if let p = s.playback { Text("of \(clock(p.length))").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.dim) }
+            }
+        }
+        .padding(.horizontal, 14).frame(minWidth: 330, maxWidth: 430).frame(height: 52)
+        .background(s.phase == .recording ? Color(nsColor: Theme.ns(0x35100F)) : s.phase == .waiting ? Color(nsColor: Theme.ns(0x3A2A08)) : Color.black.opacity(0.55),
+                    in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(model.isRecording ? color.opacity(0.7) : Theme.line))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var health: some View {
+        Button { showChecks.toggle() } label: {
+            Label(healthText, systemImage: s.health.symbol).foregroundStyle(s.health.color).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                .padding(.horizontal, 12).frame(height: 30)
+                .background(s.health.color.opacity(0.14), in: Capsule()).overlay(Capsule().strokeBorder(s.health.color.opacity(0.4))).contentShape(Capsule())
+        }
+        .buttonStyle(.plain).fixedSize()
+        .popover(isPresented: $showChecks, arrowEdge: .bottom) { ChecksView() }
+    }
+
+    private var counter: String {
+        if let t = s.take { return clock(Date().timeIntervalSince(t.startedAt)) }
+        return clock(s.playback?.position ?? 0)
+    }
     private var headline: String {
         switch s.phase {
-        case .idle, .paused: "Ready"
+        case .idle: "Ready"
+        case .paused: "Ready to play"
         case .waiting: "Waiting to record"
         case .recording: "Recording"
         case .finishing: "Saving"
         case .playing: "Playing"
         }
     }
-    private var headlineColor: Color { s.phase == .recording ? .red : s.phase == .waiting ? .orange : .primary }
+    private var color: Color {
+        switch s.phase { case .recording: Theme.red; case .waiting: Theme.amber; case .playing: Theme.green; default: Theme.text }
+    }
     private var subline: String {
         if let t = s.take {
             let copies = t.destinations.filter(\.healthy).count
@@ -99,13 +201,25 @@ struct HeaderView: View {
             if let stop = t.stopAt { return "\(t.title), \(c), stops at \(stop.formatted(date: .omitted, time: .shortened))" }
             return "\(t.title), \(c)"
         }
-        if let p = s.playback, s.phase == .playing { return p.title }
-        if let n = s.next { return "Next: \(n.name), \(n.start.formatted(.dateTime.weekday(.wide).month().day().hour().minute()))" }
+        if let p = s.playback { return p.title }
+        if let n = s.next { return "Next: \(n.name), \(n.start.formatted(.dateTime.weekday(.wide).hour().minute()))" }
         return "No services scheduled"
     }
     private var healthText: String {
         let bad = s.checks.filter { $0.level == s.health }
         return s.health == .ok ? "All good" : bad.count == 1 ? bad[0].title : "\(bad.count) things to check"
+    }
+}
+
+struct TransportKey: ButtonStyle {
+    var on = false
+    var tint = Theme.accent
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.foregroundStyle(on ? tint : Theme.text).frame(width: 36)
+            .background(on ? tint.opacity(0.2) : Color.black.opacity(c.isPressed ? 0.5 : 0.25), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? tint.opacity(0.7) : Color.white.opacity(0.08)))
+            .contentShape(Rectangle()).opacity(enabled ? 1 : 0.4)
     }
 }
 
@@ -170,7 +284,7 @@ struct ChannelsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            toolbar.padding(.horizontal, 16).padding(.bottom, 10).disabled(model.isRecording)
+            toolbar.padding(.horizontal, 16).padding(.vertical, 12).disabled(model.isRecording)
             if model.config.channels.isEmpty { empty } else { table }
         }
         .sheet(isPresented: $showNames) { nameSheet }
@@ -247,7 +361,7 @@ struct ChannelsView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(model.config.channels.enumerated()), id: \.element.id) { i, c in
                         row(i, c).padding(.horizontal, 16).padding(.vertical, 5)
-                            .background(i.isMultiple(of: 2) ? Color.white.opacity(0.03) : .clear)
+                            .background(i.isMultiple(of: 2) ? Theme.panel.opacity(0.6) : .clear)
                     }
                 }
             }
@@ -257,7 +371,8 @@ struct ChannelsView: View {
     private func row(_ i: Int, _ c: Channel) -> some View {
         HStack(spacing: 12) {
             if model.isRecording { fixedCells(c) } else { editCells(c) }
-            MeterView(index: i, playback: false).frame(height: 10).opacity(c.armed ? 1 : 0.35)
+            Circle().fill(Color(nsColor: Theme.track(c.color, row: i))).frame(width: 8, height: 8)
+            MeterView(index: i, playback: false).frame(height: 9).opacity(c.armed ? 1 : 0.35)
             Button { model.config.channels.removeAll { $0.id == c.id } } label: { Image(systemName: "minus.circle") }
                 .buttonStyle(.plain).foregroundStyle(.secondary).disabled(model.isRecording).accessibilityLabel("Remove \(c.name)")
         }

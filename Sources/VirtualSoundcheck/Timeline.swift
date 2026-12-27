@@ -43,6 +43,15 @@ import SwiftUI
         start = max(0, t - (t - start) * new / old)
         zoom = new
     }
+    static func step(width: CGFloat, span: Double) -> Double {
+        let steps: [Double] = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200]
+        return steps.first { width * $0 / span >= 75 } ?? 14400
+    }
+    /// Zooms around the playhead when it is on screen, otherwise around the middle.
+    func zoom(in closer: Bool) {
+        let p = PlayheadHub.shared.position
+        scale(by: closer ? 0.5 : 2, around: p >= start && p <= start + span ? p : start + span / 2)
+    }
     func fit() { zoom = nil; start = 0; follow = true }
 }
 
@@ -51,6 +60,7 @@ import SwiftUI
 class TimeNSView: NSView {
     weak var timeline: TimelineModel?
     var start = 0.0, span = 60.0
+    var loop: ClosedRange<Double>?
     var onSeek: ((Double) -> Void)?
     private let head = CALayer()
 
@@ -59,7 +69,7 @@ class TimeNSView: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
         layer?.masksToBounds = true
-        head.backgroundColor = NSColor.white.cgColor
+        head.backgroundColor = PlayheadHub.shared.color.cgColor
         head.zPosition = 10
         layer?.addSublayer(head)
         PlayheadHub.shared.add(self)
@@ -69,6 +79,7 @@ class TimeNSView: NSView {
 
     func x(_ t: Double) -> CGFloat { bounds.width * (t - start) / span }
     func time(_ e: NSEvent) -> Double { max(0, start + convert(e.locationInWindow, from: nil).x / max(bounds.width, 1) * span) }
+    func tintPlayhead(_ c: NSColor) { head.backgroundColor = c.cgColor }
     func movePlayhead(_ t: Double) { head.frame = CGRect(x: x(t).rounded(), y: 0, width: 1.5, height: bounds.height) }
 
     override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); needsDisplay = true; movePlayhead(PlayheadHub.shared.position) }
@@ -86,6 +97,9 @@ class TimeNSView: NSView {
     static let shared = PlayheadHub()
     private let views = NSHashTable<TimeNSView>.weakObjects()
     private(set) var position = 0.0
+    var color = NSColor.white {
+        didSet { if color != oldValue { views.allObjects.forEach { $0.tintPlayhead(color) } } }
+    }
     func add(_ v: TimeNSView) { views.add(v) }
     func update(_ t: Double) {
         guard t != position else { return }
@@ -100,15 +114,35 @@ class TimeNSView: NSView {
 // MARK: Track lane
 
 final class LaneNSView: TimeNSView {
-    var bins = Data(), binSeconds = 0.2, color = NSColor.systemTeal, dimmed = false
-    var markers: [Double] = []
+    struct Look: Equatable {
+        var bins = Data(), binSeconds = 0.2, color = NSColor.systemTeal, dimmed = false, recording = false
+        var markers: [Marker] = [], length = 0.0, boost = 1.0, start = 0.0, span = 60.0, loop: ClosedRange<Double>?
+    }
+    var look = Look()
 
     override func draw(_ dirty: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
-        c.setFillColor(NSColor(white: 1, alpha: 0.035).cgColor)
+        c.setFillColor(Theme.laneNS.cgColor)
         c.fill(bounds)
-        let middle = bounds.midY, half = bounds.height / 2 - 3
-        c.setFillColor(color.withAlphaComponent(dimmed ? 0.25 : 0.85).cgColor)
+        c.setFillColor(Theme.lineNS.withAlphaComponent(0.5).cgColor)
+        let step = TimelineModel.step(width: bounds.width, span: span)
+        var t = (start / step).rounded(.up) * step
+        while t < start + span { c.fill(CGRect(x: x(t).rounded(), y: 0, width: 1, height: bounds.height)); t += step }
+        let bins = look.bins, binSeconds = look.binSeconds
+        // The recorded stretch, drawn as one block in the track's colour.
+        let from = max(-6, x(0)), to = min(bounds.width + 6, x(look.length))
+        if !bins.isEmpty, to > from {
+            let block = CGRect(x: from, y: 1.5, width: to - from, height: bounds.height - 3)
+            let shape = CGPath(roundedRect: block, cornerWidth: min(4, block.width / 2), cornerHeight: min(4, block.height / 2), transform: nil)
+            c.addPath(shape)
+            c.setFillColor((look.recording ? Theme.redNS : look.color).withAlphaComponent(look.dimmed ? 0.08 : look.recording ? 0.26 : 0.2).cgColor)
+            c.fillPath()
+            c.addPath(shape)
+            c.setStrokeColor((look.recording ? Theme.redNS : look.color).withAlphaComponent(look.dimmed ? 0.15 : 0.5).cgColor)
+            c.strokePath()
+        }
+        let middle = bounds.midY, half = bounds.height / 2 - 4
+        c.setFillColor(look.color.withAlphaComponent(look.dimmed ? 0.25 : 0.95).cgColor)
         let base = bins.startIndex, perPixel = span / Double(max(bounds.width, 1)) / binSeconds
         for px in 0..<Int(bounds.width) {
             let first = Int(start / binSeconds + Double(px) * perPixel)
@@ -116,30 +150,32 @@ final class LaneNSView: TimeNSView {
             let last = min(bins.count - 1, max(first, Int(start / binSeconds + Double(px + 1) * perPixel) - 1))
             var peak: UInt8 = 0
             for b in first...last { peak = max(peak, bins[base + b]) }
-            let h = max(0.5, CGFloat(peak) / 255 * half)
+            let h = min(half, max(0.5, CGFloat(peak) / 255 * half * look.boost))
             c.fill(CGRect(x: CGFloat(px), y: middle - h, width: 1, height: h * 2))
         }
-        c.setFillColor(NSColor.systemYellow.withAlphaComponent(0.55).cgColor)
-        for m in markers { c.fill(CGRect(x: x(m).rounded(), y: 0, width: 1, height: bounds.height)) }
+        for m in look.markers {
+            c.setFillColor(Theme.marker(m.color).withAlphaComponent(0.6).cgColor)
+            c.fill(CGRect(x: x(m.seconds).rounded(), y: 0, width: 1, height: bounds.height))
+        }
+        if let l = look.loop {
+            c.setFillColor(Theme.accentNS.withAlphaComponent(0.13).cgColor)
+            c.fill(CGRect(x: x(l.lowerBound), y: 0, width: x(l.upperBound) - x(l.lowerBound), height: bounds.height))
+        }
     }
 }
 
 struct LaneView: NSViewRepresentable {
     @ObservedObject var timeline: TimelineModel
-    let bins: Data
-    let binSeconds: Double
-    let markers: [Double]
-    let hue: Double
-    let dimmed: Bool
+    var look: LaneNSView.Look
     let onSeek: (Double) -> Void
 
     func makeNSView(context: Context) -> LaneNSView { LaneNSView() }
     func updateNSView(_ v: LaneNSView, context: Context) {
-        let changed = v.bins != bins || v.start != timeline.start || v.span != timeline.span || v.markers != markers || v.dimmed != dimmed || v.binSeconds != binSeconds
         v.timeline = timeline; v.onSeek = onSeek
-        v.color = NSColor(hue: hue, saturation: 0.55, brightness: 0.9, alpha: 1)
-        guard changed else { return }
-        v.bins = bins; v.binSeconds = binSeconds; v.start = timeline.start; v.span = timeline.span; v.markers = markers; v.dimmed = dimmed
+        var new = look
+        new.start = timeline.start; new.span = timeline.span; new.length = timeline.length
+        guard new != v.look else { return }
+        v.look = new; v.start = new.start; v.span = new.span
         v.needsDisplay = true
         v.movePlayhead(PlayheadHub.shared.position)
     }
@@ -151,6 +187,8 @@ final class RulerNSView: TimeNSView {
     var markers: [Marker] = []
     var canMove = false
     var onAdd: ((Double) -> Void)?, onRename: ((Marker) -> Void)?, onDelete: ((Marker) -> Void)?, onMove: ((Marker, Double) -> Void)?
+    var onLoop: ((Double, Double) -> Void)?
+    private var sweep: (from: Double, to: Double, moved: Bool)?
     private var dragging: (marker: Marker, from: CGFloat, moved: Bool)?
     static let flagHeight: CGFloat = 20
     private let font = NSFont.systemFont(ofSize: 11, weight: .medium)
@@ -167,21 +205,27 @@ final class RulerNSView: TimeNSView {
 
     override func draw(_ dirty: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
-        c.setFillColor(NSColor(white: 1, alpha: 0.05).cgColor)
+        c.setFillColor(Theme.backNS.cgColor)
         c.fill(CGRect(x: 0, y: 0, width: bounds.width, height: Self.flagHeight))
-        let steps: [Double] = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200]
-        let step = steps.first { bounds.width * $0 / span >= 75 } ?? 14400
+        c.setFillColor(Theme.panelNS.cgColor)
+        c.fill(CGRect(x: 0, y: Self.flagHeight, width: bounds.width, height: bounds.height - Self.flagHeight))
+        let shown = sweep.flatMap { $0.moved ? min($0.from, $0.to)...max($0.from, $0.to) : nil } ?? loop
+        if let l = shown {
+            c.setFillColor(Theme.accentNS.withAlphaComponent(0.55).cgColor)
+            c.fill(CGRect(x: x(l.lowerBound), y: Self.flagHeight, width: x(l.upperBound) - x(l.lowerBound), height: bounds.height - Self.flagHeight))
+        }
+        let step = TimelineModel.step(width: bounds.width, span: span)
         var t = (start / step).rounded(.up) * step
         while t < start + span {
             c.setFillColor(NSColor(white: 1, alpha: 0.25).cgColor)
             c.fill(CGRect(x: x(t).rounded(), y: bounds.height - 6, width: 1, height: 6))
             (clock(t) as NSString).draw(at: CGPoint(x: x(t) + 4, y: Self.flagHeight + 3),
-                withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor])
+                withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: Theme.dimNS])
             t += step
         }
         for m in markers {
             let r = flag(m)
-            NSColor.systemYellow.setFill()
+            Theme.marker(m.color).setFill()
             NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3).fill()
             let style = NSMutableParagraphStyle(); style.lineBreakMode = .byTruncatingTail
             (m.name as NSString).draw(in: r.insetBy(dx: 6, dy: 1.5), withAttributes: [.font: font, .foregroundColor: NSColor.black, .paragraphStyle: style])
@@ -192,9 +236,16 @@ final class RulerNSView: TimeNSView {
         if let m = hit(e) {
             if e.clickCount == 2 { dragging = nil; onRename?(m) } else { dragging = (m, convert(e.locationInWindow, from: nil).x, false) }
         } else if convert(e.locationInWindow, from: nil).y < Self.flagHeight, e.clickCount == 2 { onAdd?(time(e)) }
-        else { onSeek?(time(e)) }
+        else { let t = time(e); sweep = (t, t, false) }      // a click seeks, a drag sets the loop
     }
     override func mouseDragged(with e: NSEvent) {
+        if var s = sweep, canMove {
+            s.to = time(e)
+            if abs(x(s.to) - x(s.from)) > 4 { s.moved = true }
+            sweep = s
+            needsDisplay = true
+            return
+        }
         guard var d = dragging, canMove else { return }
         let dx = convert(e.locationInWindow, from: nil).x - d.from
         guard d.moved || abs(dx) > 3 else { return }
@@ -206,6 +257,12 @@ final class RulerNSView: TimeNSView {
         }
     }
     override func mouseUp(with e: NSEvent) {
+        if let s = sweep {
+            sweep = nil
+            needsDisplay = true
+            if s.moved { onLoop?(min(s.from, s.to), max(s.from, s.to)) } else { onSeek?(s.from) }
+            return
+        }
         guard let d = dragging else { return }
         dragging = nil
         if d.moved, let m = markers.first(where: { $0.id == d.marker.id }) { onMove?(d.marker, m.seconds) } else { onSeek?(d.marker.seconds) }
@@ -230,12 +287,15 @@ struct RulerView: NSViewRepresentable {
     @ObservedObject var timeline: TimelineModel
     let markers: [Marker]
     let canMove: Bool
+    let loop: ClosedRange<Double>?
+    let onLoop: (Double, Double) -> Void
     let onSeek: (Double) -> Void, onAdd: (Double) -> Void
     let onRename: (Marker) -> Void, onDelete: (Marker) -> Void, onMove: (Marker, Double) -> Void
 
     func makeNSView(context: Context) -> RulerNSView { RulerNSView() }
     func updateNSView(_ v: RulerNSView, context: Context) {
         v.timeline = timeline; v.onSeek = onSeek; v.onAdd = onAdd; v.onRename = onRename; v.onDelete = onDelete; v.onMove = onMove
+        v.onLoop = onLoop; v.loop = loop
         v.canMove = canMove; v.start = timeline.start; v.span = timeline.span
         if !v.isDragging { v.markers = markers }
         v.needsDisplay = true

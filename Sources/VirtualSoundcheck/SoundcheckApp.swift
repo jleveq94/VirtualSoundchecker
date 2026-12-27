@@ -8,17 +8,20 @@ struct SoundcheckApp: App {
     var body: some Scene {
         Window("Virtual Soundcheck", id: "main") {
             RootView().environmentObject(model)
-                .frame(minWidth: 920, minHeight: 600)
+                .frame(minWidth: 1080, minHeight: 640)
                 .preferredColorScheme(.dark)
         }
-        .defaultSize(width: 1080, height: 740)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 800)
         .commands {
             CommandMenu("Control") {
-                Button("Start Recording") { model.record() }.keyboardShortcut("r").disabled(model.isRecording)
-                Button("Stop Recording…") { model.confirmStop() }.keyboardShortcut(".").disabled(!model.isRecording)
-                Button("Add Marker") { model.marker() }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(!model.isRecording && model.snapshot.playback == nil)
+                Button("Start Recording") { model.record() }.keyboardShortcut("r").disabled(model.isRecording || model.locked)
+                Button("Stop Recording…") { model.confirmStop() }.keyboardShortcut(".").disabled(!model.isRecording || model.locked)
+                Button("Add Marker") { model.marker() }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(!model.isRecording && model.snapshot.playback == nil || model.locked)
                 Divider()
-                Button("Play or Pause") { model.playPause() }.keyboardShortcut("p").disabled(model.snapshot.playback == nil)
+                Button("Play or Pause") { model.playPause() }.keyboardShortcut("p").disabled(model.snapshot.playback == nil || model.locked)
+                Divider()
+                Button(model.locked ? "Unlock Window" : "Lock Window") { model.locked.toggle() }.keyboardShortcut("l", modifiers: [.command, .shift])
             }
         }
     }
@@ -43,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 a.alertStyle = .critical
                 guard a.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
             }
+            AppModel.shared.saveNow()
             AppModel.shared.engine.shutdown {
                 DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
             }

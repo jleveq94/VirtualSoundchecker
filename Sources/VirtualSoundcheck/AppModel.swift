@@ -9,6 +9,9 @@ import UserNotifications
 @MainActor final class AppModel: ObservableObject {
     static let shared = AppModel()
 
+    let timeline = TimelineModel()
+    /// Ignores every click and key except Escape. Schedules and Companion carry on.
+    @Published var locked = false
     @Published var config: AppConfig { didSet { if config != oldValue { apply() } } }
     @Published private(set) var snapshot = Snapshot()
     @Published private(set) var waveform: Waveform?
@@ -24,6 +27,7 @@ import UserNotifications
     private let store = ConfigStore(directory: Paths.support)
     private let server: RemoteServer
     private var timer: Timer?
+    private var saving: DispatchWorkItem?
     private var waveformAt = Date.distantPast
     private var openWhenSaved = false
     private var activity: NSObjectProtocol?
@@ -86,7 +90,9 @@ import UserNotifications
         snapshot = s
         if s.waveformVersion != version { waveform = engine.waveform() }
         else if s.take != nil, Date().timeIntervalSince(waveformAt) > 1 { waveformAt = Date(); waveform = engine.waveform() }
-        if hadTake, s.take == nil { openWhenSaved = true }
+        if hadTake, s.take == nil { openWhenSaved = true; if config.lockWhileRecording { locked = false } }
+        if !hadTake, s.take != nil, config.lockWhileRecording { locked = true }
+        PlayheadHub.shared.color = s.take != nil ? Theme.redNS : .white
         if s.take != nil { openWhenSaved = false }
         // Leave what was just recorded on the timeline, ready to play.
         if openWhenSaved, s.phase == .idle { openWhenSaved = false; engine.loadLatest() }
@@ -95,10 +101,21 @@ import UserNotifications
     }
 
     private func apply() {
-        do { try store.save(config) } catch { errorMessage = "Settings could not be saved: \(error.localizedDescription)" }
+        // Dragging a fader changes this many times a second; the drive needs only the last one.
+        saving?.cancel()
+        let w = DispatchWorkItem { MainActor.assumeIsolated { AppModel.shared.saveNow() } }
+        saving = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
         engine.update(config: config)
         server.apply(config)
         updateAwake()
+    }
+
+    func saveNow() {
+        guard let w = saving else { return }
+        w.cancel()
+        saving = nil
+        do { try store.save(config) } catch { errorMessage = "Settings could not be saved: \(error.localizedDescription)" }
     }
 
     // App Nap and idle sleep both ruin long recordings.
@@ -127,11 +144,26 @@ import UserNotifications
 
     /// Single-key shortcuts, except while typing or answering a dialog. None of them can stop a recording.
     private func key(_ e: NSEvent) -> Bool {
+        if locked, NSApp.modalWindow == nil {
+            if e.keyCode == 53 { locked = false }
+            // Quit asks first while recording, so it stays available.
+            return !(e.modifierFlags.contains(.command) && e.charactersIgnoringModifiers == "q")
+        }
         guard e.modifierFlags.intersection([.command, .control, .option]).isEmpty, NSApp.modalWindow == nil,
               let w = e.window, w.attachedSheet == nil, !(w.firstResponder is NSText) else { return false }
         if e.charactersIgnoringModifiers?.lowercased() == "m", isRecording || snapshot.playback != nil { if !e.isARepeat { marker() }; return true }
+        switch e.charactersIgnoringModifiers?.lowercased() {
+        case "e": timeline.fit(); return true
+        case "g": timeline.zoom(in: false); return true
+        case "h": timeline.zoom(in: true); return true
+        default: break
+        }
         guard snapshot.playback != nil else { return false }
+        if let c = e.charactersIgnoringModifiers, let n = Int(c), n > 0 { timeline.follow = true; engine.goToMarker(n); return true }
         switch e.keyCode {
+        case 115: seek(0)
+        case 41: engine.jumpMarker(forward: false)      // ;
+        case 39: engine.jumpMarker(forward: true)       // '
         case 49: if !e.isARepeat { playPause() }
         case 123: engine.jumpMarker(forward: false)
         case 124: engine.jumpMarker(forward: true)
@@ -161,6 +193,28 @@ import UserNotifications
     func extend() { engine.extend(minutes: 15, report) }
     func load(_ s: SavedSession) { engine.load(s, report) }
     func playPause() { engine.playPause(report) }
+    func seek(_ t: Double) { if snapshot.playback != nil { timeline.follow = true; engine.seek(to: t) } }
+    func setLoop(_ a: Double, _ b: Double) { engine.setLoop(from: a, to: b, report) }
+    func export(_ kind: ExportKind, _ range: ExportRange) {
+        engine.export(kind, range) { r in
+            Task { @MainActor in
+                switch r {
+                case .success(let folder): NSWorkspace.shared.activateFileViewerSelecting([folder])
+                case .failure(let e): AppModel.shared.errorMessage = e.localizedDescription
+                }
+            }
+        }
+    }
+    /// Moves a channel to where another one is. Its input and output stay the same.
+    func move(_ id: UUID, to target: UUID) {
+        guard !isRecording, id != target, let a = config.channels.firstIndex(where: { $0.id == id }), let b = config.channels.firstIndex(where: { $0.id == target }) else { return }
+        var c = config.channels
+        c.insert(c.remove(at: a), at: b)
+        config.channels = c
+    }
+    func edit(_ id: UUID, _ f: (inout Channel) -> Void) {
+        if let i = config.channels.firstIndex(where: { $0.id == id }) { f(&config.channels[i]) }
+    }
     func toggleLoop() { engine.toggleLoop(report) }
     func refreshSessions() { engine.sessions { s in Task { @MainActor in AppModel.shared.sessions = s } } }
 

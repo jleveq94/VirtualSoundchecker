@@ -51,7 +51,7 @@ The **To console** menu sends each track back to its own channel, exactly as rec
 | Event | Result |
 |---|---|
 | The drive is slow or pauses | Up to 15 seconds is held in memory and written when it recovers. |
-| The recording drive fails, fills up or is unplugged | Recording continues on the backup. With no backup, a new copy starts on the internal drive, beginning at least 10 seconds in the past so nothing around the failure is lost. |
+| The recording drive fails, fills up or is unplugged | Recording continues on the backup. With no backup, a new copy starts on the internal drive, beginning several seconds before the failure, so the audio around it is normally kept too. |
 | The console is unplugged or its driver stops | The app reconnects and continues in the same files. The outage becomes silence, so everything after it stays in time. |
 | The sample rate changes | The app restores it. If the console insists, recording continues in a new folder. |
 | The app crashes or is force-quit | A helper reopens it, repairs the files and resumes recording. |

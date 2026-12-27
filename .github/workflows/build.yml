@@ -8,39 +8,43 @@ on:
 permissions:
   contents: read
 jobs:
-  mac:
+  core:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core tests under sanitizers
+        run: ./scripts/test-core.sh
+  engine:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Loopback audio driver
+        run: brew install --cask blackhole-16ch >/dev/null & swift build --build-tests; wait
+      - name: Engine tests
+        run: swift test --skip-build --parallel --num-workers 3
+      - name: Real CoreAudio loopback
+        run: |
+          sudo killall coreaudiod || true
+          sleep 5
+          VSC_LOOPBACK="BlackHole" swift test --skip-build --filter LoopbackTests
+  app:
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - name: Core tests under sanitizers
-        run: ./scripts/test-core.sh
-      - name: Unit tests
-        run: |
-          set -o pipefail
-          swift test 2>&1 | tee test.log || { grep -E "error:" test.log | sort -u | head -20 | sed 's/^/::error::/'; exit 1; }
-      - name: Real CoreAudio loopback
-        run: |
-          set -o pipefail
-          brew install --cask blackhole-16ch
-          sudo killall coreaudiod || true
-          sleep 5
-          VSC_LOOPBACK="BlackHole" swift test --skip-build --filter LoopbackTests 2>&1 | tee loop.log || { grep -E "error:|devices" loop.log | head | sed 's/^/::error::/'; exit 1; }
-          echo "::notice::$(grep -E 'loopback verified' loop.log)"
       - name: Build universal app
         run: |
-          set -o pipefail
           if [[ $GITHUB_REF == refs/tags/v* ]]; then export VERSION=${GITHUB_REF_NAME#v}; fi
-          ./scripts/build-app.sh 2>&1 | tee build.log || { grep -E "error" build.log | sort -u | head -20 | sed 's/^/::error::/'; exit 1; }
+          ./scripts/build-app.sh
       - name: End-to-end, including a crash during recording
-        run: |
-          set -o pipefail
-          node scripts/e2e.mjs "dist/Virtual Soundcheck.app" | tee e2e.log
-          echo "::notice::$(grep 'after the crash' e2e.log)"
+        run: node scripts/e2e.mjs "dist/Virtual Soundcheck.app"
       - name: Screenshots
+        if: always()
         continue-on-error: true
         run: ./scripts/screenshots.sh
       - uses: actions/upload-artifact@v4
@@ -60,7 +64,7 @@ jobs:
         with: { name: companion-module, path: "companion/*.tgz" }
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [mac, companion]
+    needs: [core, engine, app, companion]
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:

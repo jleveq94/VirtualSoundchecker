@@ -148,12 +148,17 @@ uint64_t vsc_now_ns(void);
 extern "C" {
 #endif
 /// AudioDeviceIOProcs. Client data is the vsc_capture / vsc_player.
-OSStatus vsc_capture_ioproc(AudioObjectID dev, const AudioTimeStamp *now, const AudioBufferList *in,
-                            const AudioTimeStamp *in_time, AudioBufferList *out,
-                            const AudioTimeStamp *out_time, void *client);
-OSStatus vsc_player_ioproc(AudioObjectID dev, const AudioTimeStamp *now, const AudioBufferList *in,
-                           const AudioTimeStamp *in_time, AudioBufferList *out,
-                           const AudioTimeStamp *out_time, void *client);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnullability-completeness"
+OSStatus vsc_capture_ioproc(AudioObjectID dev, const AudioTimeStamp *_Nonnull now,
+                            const AudioBufferList *_Nonnull in, const AudioTimeStamp *_Nonnull in_time,
+                            AudioBufferList *_Nonnull out, const AudioTimeStamp *_Nonnull out_time,
+                            void *_Nullable client);
+OSStatus vsc_player_ioproc(AudioObjectID dev, const AudioTimeStamp *_Nonnull now,
+                            const AudioBufferList *_Nonnull in, const AudioTimeStamp *_Nonnull in_time,
+                            AudioBufferList *_Nonnull out, const AudioTimeStamp *_Nonnull out_time,
+                            void *_Nullable client);
+#pragma clang diagnostic pop
 #ifdef __cplusplus
 }
 #endif

@@ -8,9 +8,33 @@ public struct Channel: Codable, Identifiable, Equatable, Sendable {
     public var input: Int?
     public var output: Int?
     public var armed: Bool
+    /// Fader (dB) and pan (-1 left ... 1 right). Used only by the stereo mix, never when recording
+    /// or when sending each track back to its own console channel.
+    public var level = 0.0
+    public var pan = 0.0
+    /// Index into the app's palette. nil picks one by position.
+    public var color: Int?
+    public static let silence = -60.0
 
     public init(id: UUID = UUID(), name: String, input: Int?, output: Int?, armed: Bool = true) {
         self.id = id; self.name = name; self.input = input; self.output = output; self.armed = armed
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        input = try c.decodeIfPresent(Int.self, forKey: .input)
+        output = try c.decodeIfPresent(Int.self, forKey: .output)
+        armed = try c.decodeIfPresent(Bool.self, forKey: .armed) ?? true
+        level = try c.decodeIfPresent(Double.self, forKey: .level) ?? 0
+        pan = try c.decodeIfPresent(Double.self, forKey: .pan) ?? 0
+        color = try c.decodeIfPresent(Int.self, forKey: .color)
+    }
+
+    /// Left and right gain. A centred track plays at its fader level on both sides.
+    public var gains: (left: Float, right: Float) {
+        let g = level <= Self.silence ? 0 : pow(10, level / 20), p = min(1, max(-1, pan))
+        return (Float(g * min(1, 1 - p)), Float(g * min(1, 1 + p)))
     }
 }
 
@@ -50,6 +74,17 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var remoteAllowNetwork = false
     public var remotePasscode = ""
     public var keepAwake = true
+    /// Every recording begins this many seconds before it was asked for.
+    public var preRecordSeconds = 10
+    /// Record every channel that has an input, whatever is armed.
+    public var recordEverything = false
+    public var lockWhileRecording = false
+    /// Playback goes to one stereo pair for listening, not to the console's channels.
+    public var stereoMix = false
+    public var mixDeviceUID: String?
+    /// First of the two outputs.
+    public var mixOutput = 1
+    public var mixLevel = 0.0
 
     public static var defaultFolder: String {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music/Virtual Soundcheck").path
@@ -75,7 +110,16 @@ public struct AppConfig: Codable, Equatable, Sendable {
         remoteAllowNetwork = try get(.remoteAllowNetwork, false)
         remotePasscode = try get(.remotePasscode, "")
         keepAwake = try get(.keepAwake, true)
+        preRecordSeconds = min(60, max(0, try get(.preRecordSeconds, 10)))
+        recordEverything = try get(.recordEverything, false)
+        lockWhileRecording = try get(.lockWhileRecording, false)
+        stereoMix = try get(.stereoMix, false)
+        mixDeviceUID = try c.decodeIfPresent(String.self, forKey: .mixDeviceUID)
+        mixOutput = max(1, try get(.mixOutput, 1))
+        mixLevel = try get(.mixLevel, 0)
     }
+
+    public func records(_ c: Channel) -> Bool { c.input != nil && (c.armed || recordEverything) }
 
     /// Adds channels one-to-one after the highest input in use.
     public mutating func addChannels(_ count: Int) {
@@ -98,12 +142,17 @@ public struct Marker: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
     public var seconds: Double
+    public var note = ""
+    /// Index into the app's palette. nil is yellow.
+    public var color: Int?
     public init(id: UUID = UUID(), name: String, seconds: Double) { self.id = id; self.name = name; self.seconds = seconds }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         name = try c.decode(String.self, forKey: .name)
         seconds = try c.decode(Double.self, forKey: .seconds)
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        color = try c.decodeIfPresent(Int.self, forKey: .color)
     }
 }
 

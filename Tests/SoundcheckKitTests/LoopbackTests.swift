@@ -32,7 +32,7 @@ final class LoopbackTests: XCTestCase {
         // A different ramp on every track.
         let cap = vsc_capture_create()!
         let (src, srcPaths) = recorder("src")
-        vsc_capture_mark_restart(cap, Double(rate)); vsc_capture_attach(cap, src)
+        vsc_capture_mark_restart(cap, Double(rate)); vsc_capture_attach(cap, src, UInt64.max, nil)
         func value(_ t: Int, _ f: Int) -> Int32 { Int32((f * 97 + t * 5003) % 4_000_000 + 1000) }
         var buf = [Float](repeating: 0, count: 512 * tracks)
         for b in 0..<300 {
@@ -47,7 +47,7 @@ final class LoopbackTests: XCTestCase {
 
         let (dst, dstPaths) = recorder("dst")
         XCTAssertEqual(try backend.startInput(uid: dev.uid, sampleRate: Double(rate), capture: cap), Double(rate))
-        vsc_capture_attach(cap, dst)
+        vsc_capture_attach(cap, dst, UInt64.max, nil)
         usleep(500_000)
         var err: Int32 = 0
         let cp = srcPaths.map { UnsafePointer(strdup($0)!) as UnsafePointer<CChar>? }

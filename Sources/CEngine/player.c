@@ -4,6 +4,7 @@
 #include "internal.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,10 +29,11 @@ struct vsc_player {
     _Atomic uint64_t head, tail;
     _Atomic int playing, hold, hard_hold, silent, in_callback, eof, quit, error;
     _Atomic uint64_t underruns, callbacks;
-    _Atomic uint32_t *gain, *peak;     // float bits
-    _Atomic int32_t *out;
+    _Atomic uint32_t *gain, *gain_r, *peak, master;    // float bits
+    _Atomic int32_t *out, left, right;                 // left >= 0: mix everything to this pair
 
-    float ramp;                        // audio thread only
+    // audio thread only
+    float ramp, *now_l, *now_r, now_master, env, release;
 
     pthread_mutex_t lock;              // control <-> reader; never the audio thread
     bool seek_pending;
@@ -43,17 +45,6 @@ struct vsc_player {
 
 static float bits_f(uint32_t u) { union { uint32_t u; float f; } v = { .u = u }; return v.f; }
 static uint32_t f_bits(float f) { union { float f; uint32_t u; } v = { .f = f }; return v.u; }
-
-static void decode(float *dst, const uint8_t *b, size_t n, const vsc_wav_info *i) {
-    size_t block = (size_t)i->channels * (i->bits / 8);
-    for (size_t k = 0; k < n; k++, b += block) {
-        if (i->is_float) memcpy(&dst[k], b, 4);
-        else if (i->bits == 16) dst[k] = (float)(int16_t)(b[0] | b[1] << 8) / 32768.0f;
-        else if (i->bits == 24)
-            dst[k] = (float)((int32_t)((uint32_t)b[0] << 8 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 24) >> 8) / 8388608.0f;
-        else dst[k] = (float)((double)(int32_t)((uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24) / 2147483648.0);
-    }
-}
 
 static void add_segment(vsc_player *p, uint64_t at, uint64_t frame) {
     if (p->seg_count == SEGMENTS) { p->seg_first = (p->seg_first + 1) % SEGMENTS; p->seg_count--; }
@@ -116,7 +107,7 @@ static bool fill(vsc_player *p) {
                     atomic_compare_exchange_strong(&p->error, &none, e ? e : EIO);
                     break;
                 }
-                decode(dst + done, p->scratch, k, &s->info);
+                vsc_wav_decode(dst + done, p->scratch, k, &s->info);
                 done += k;
             }
             want = done;
@@ -168,12 +159,20 @@ vsc_player *vsc_player_create(const char *const *paths, const int32_t *outs, uin
     p->ring = malloc((size_t)n * p->cap * sizeof(float));
     p->scratch = malloc((size_t)p->chunk * 4);
     p->gain = calloc(n, sizeof *p->gain);
+    p->gain_r = calloc(n, sizeof *p->gain_r);
+    p->now_l = calloc(n, sizeof *p->now_l);
+    p->now_r = calloc(n, sizeof *p->now_r);
     p->peak = calloc(n, sizeof *p->peak);
+    atomic_store(&p->left, -1);
+    atomic_store(&p->right, -1);
+    atomic_store(&p->master, f_bits(1));
+    p->release = expf(-1.0f / (0.15f * (float)rate));
     p->out = calloc(n, sizeof *p->out);
-    if (!p->src || !p->ring || !p->scratch || !p->gain || !p->peak || !p->out) { vsc_player_destroy(p); return NULL; }
+    if (!p->src || !p->ring || !p->scratch || !p->gain || !p->gain_r || !p->now_l || !p->now_r || !p->peak || !p->out) { vsc_player_destroy(p); return NULL; }
     vsc_lock_memory(p->ring, (size_t)n * p->cap * sizeof(float));
     for (uint32_t i = 0; i < n; i++) {
         atomic_store(&p->gain[i], f_bits(1));
+        atomic_store(&p->gain_r[i], f_bits(1));
         atomic_store(&p->out[i], outs[i]);
         if (!paths[i]) continue;
         int e = vsc_wav_read_info(paths[i], &p->src[i].info);
@@ -199,7 +198,7 @@ void vsc_player_destroy(vsc_player *p) {
     if (p->have_thread) pthread_join(p->thread, NULL);
     if (p->src) for (uint32_t i = 0; i < p->tracks; i++) if (p->src[i].fd >= 0) close(p->src[i].fd);
     free(p->src); free(p->ring); free(p->scratch);
-    free((void *)p->gain); free((void *)p->peak); free((void *)p->out);
+    free((void *)p->gain); free((void *)p->gain_r); free(p->now_l); free(p->now_r); free((void *)p->peak); free((void *)p->out);
     pthread_mutex_destroy(&p->lock);
     free(p);
 }
@@ -235,7 +234,17 @@ void vsc_player_set_loop(vsc_player *p, uint64_t start, uint64_t end) {
     pthread_mutex_unlock(&p->lock);
 }
 
-void vsc_player_set_gain(vsc_player *p, uint32_t t, float g) { if (t < p->tracks) atomic_store(&p->gain[t], f_bits(g)); }
+void vsc_player_set_gain(vsc_player *p, uint32_t t, float l, float r) {
+    if (t >= p->tracks) return;
+    atomic_store(&p->gain[t], f_bits(l));
+    atomic_store(&p->gain_r[t], f_bits(r));
+}
+void vsc_player_set_output(vsc_player *p, uint32_t t, int32_t ch) { if (t < p->tracks) atomic_store(&p->out[t], ch); }
+void vsc_player_set_stereo(vsc_player *p, int32_t l, int32_t r, float master) {
+    atomic_store(&p->right, r);
+    atomic_store(&p->left, l);
+    atomic_store(&p->master, f_bits(master));
+}
 float vsc_player_take_peak(vsc_player *p, uint32_t t) { return t < p->tracks ? vsc_atomic_take(&p->peak[t]) : 0; }
 
 void vsc_player_get_status(vsc_player *p, vsc_player_status *o) {
@@ -264,25 +273,54 @@ void vsc_player_process(vsc_player *p, const vsc_out_view *out, uint32_t out_cou
     uint32_t n = have < frames ? (uint32_t)have : frames;
     if (n < frames && !atomic_load(&p->eof)) atomic_fetch_add_explicit(&p->underruns, 1, memory_order_relaxed);
 
+    int32_t left = atomic_load_explicit(&p->left, memory_order_relaxed), right = atomic_load_explicit(&p->right, memory_order_relaxed);
+    bool stereo = left >= 0;
+    float *lp = stereo && (uint32_t)left < out_count ? out[left].data : NULL;
+    float *rp = stereo && right >= 0 && (uint32_t)right < out_count ? out[right].data : NULL;
+    size_t ls = lp ? out[left].stride : 0, rs = rp ? out[right].stride : 0;
+
     float step = 1.0f / (RAMP_SECONDS * (float)p->rate);
     float end_ramp = p->ramp;
-    for (uint32_t t = 0; t < p->tracks; t++) {
+    for (uint32_t t = 0; t < p->tracks && n; t++) {
         const float *base = p->ring + t * p->cap;
-        float g = bits_f(atomic_load_explicit(&p->gain[t], memory_order_relaxed));
+        float to_l = bits_f(atomic_load_explicit(&p->gain[t], memory_order_relaxed));
+        float to_r = stereo ? bits_f(atomic_load_explicit(&p->gain_r[t], memory_order_relaxed)) : 0;
+        // Gain changes glide over one buffer so mutes and faders do not click.
+        float gl = p->ramp > 0 ? p->now_l[t] : to_l, gr = p->ramp > 0 ? p->now_r[t] : to_r;
+        float dl = (to_l - gl) / (float)n, dr = (to_r - gr) / (float)n;
         int32_t ch = atomic_load_explicit(&p->out[t], memory_order_relaxed);
-        bool audible = ch >= 0 && (uint32_t)ch < out_count && out[ch].data;
+        float *op = !stereo && ch >= 0 && (uint32_t)ch < out_count ? out[ch].data : NULL;
+        size_t os = op ? out[ch].stride : 0;
         float peak = 0, ramp = p->ramp;
         for (uint32_t i = 0; i < n; i++) {
             if (ramp < target) { ramp += step; if (ramp > 1) ramp = 1; }
             else if (ramp > target) { ramp -= step; if (ramp < 0) ramp = 0; }
-            float v = base[(tail + i) % p->cap] * g * ramp;
-            float a = v < 0 ? -v : v;
+            gl += dl;
+            gr += dr;
+            float x = base[(tail + i) % p->cap] * ramp, v = x * gl, w = x * gr;
+            float a = v < 0 ? -v : v, b = w < 0 ? -w : w;
             if (a > peak) peak = a;
+            if (b > peak) peak = b;
             // += so two tracks sent to the same output are mixed. Buffers arrive zeroed.
-            if (audible) out[ch].data[(size_t)i * out[ch].stride] += v;
+            if (op) op[i * os] += v;
+            if (lp) lp[i * ls] += v;
+            if (rp) rp[i * rs] += w;
         }
+        p->now_l[t] = to_l;
+        p->now_r[t] = to_r;
         end_ramp = ramp;
         vsc_atomic_peak(&p->peak[t], peak);
+    }
+    if (lp && rp && lp != rp && n) {
+        float to = bits_f(atomic_load_explicit(&p->master, memory_order_relaxed));
+        float g = p->ramp > 0 ? p->now_master : to, d = (to - g) / (float)n;
+        for (uint32_t i = 0; i < n; i++) {
+            g += d;
+            lp[i * ls] *= g;
+            rp[i * rs] *= g;
+            vsc_limit(&lp[i * ls], &rp[i * rs], &p->env, p->release);
+        }
+        p->now_master = to;
     }
     p->ramp = n ? end_ramp : 0;
     atomic_store_explicit(&p->tail, tail + n, memory_order_release);

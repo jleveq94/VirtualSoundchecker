@@ -9,6 +9,7 @@ public struct RemoteCommand: Decodable, Sendable {
     public var name: String?
     public var minutes: Int?
     public var seconds: Double?
+    public var number: Int?
 }
 
 public struct RemoteState: Encodable, Equatable, Sendable {
@@ -117,6 +118,7 @@ public final class RemoteSession {
         case "skip": engine.skip(seconds: c.seconds ?? 10, done)
         case "next_marker": engine.jumpMarker(forward: true, done)
         case "previous_marker": engine.jumpMarker(forward: false, done)
+        case "go_to_marker": engine.goToMarker(c.number ?? 1, done)
         case "toggle_loop": engine.toggleLoop(done)
         default: reply(id, "Unknown command “\(c.cmd)”.")
         }

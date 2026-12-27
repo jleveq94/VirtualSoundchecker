@@ -23,6 +23,7 @@ final class EngineTests: XCTestCase {
         config.deviceUID = SimulatedBackend.uid
         config.primaryFolder = dir.appendingPathComponent("main").path
         config.addChannels(4)
+        config.preRecordSeconds = 0
         now = Box(Date())
     }
     override func tearDown() {
@@ -258,6 +259,80 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(heard(), [false, true, true])
         engine.setSolo(true, channel: ids[2]); XCTAssertEqual(heard(), [false, false, true])
         engine.setSolo(true, channel: ids[3], only: true); XCTAssertEqual(heard(), [false, true, true], "solo on an absent track is ignored")
+    }
+
+    func testBeginsBeforeItWasAskedTo() {
+        config.preRecordSeconds = 2
+        config.backupFolder = dir.appendingPathComponent("spare").path
+        config.channels[2].armed = false; config.recordEverything = true
+        boot(); until("device") { $0.deviceConnected }; usleep(3_000_000)
+        call { engine.startRecording($0) }; until("two copies") { $0.phase == .recording && $0.take?.destinations.count == 2 }
+        XCTAssertGreaterThan(engine.levels().position, 1.9)
+        usleep(1_000_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(300_000)
+        let a = sessions("main")[0], b = sessions("spare")[0]
+        XCTAssertEqual(a.info.tracks.count, 4, "record everything ignores arming")
+        XCTAssertGreaterThan(a.info.duration, 2.9); XCTAssertLessThan(a.info.duration, 4.5)
+        XCTAssertEqual(a.info.gapCount, 0); assertAudio(a, minSeconds: 2.9)
+        // Both copies begin on the same sample, although their files opened at different times.
+        func head(_ s: SavedSession) -> Data { try! Data(contentsOf: s.folder.appendingPathComponent(s.info.tracks[1].file)).subdata(in: 80..<(80 + 48000 * 3 * 2)) }
+        XCTAssertEqual(head(a), head(b)); XCTAssertTrue(head(a).contains { $0 != 0 })
+        XCTAssertTrue(Waveform.load(a).channels[config.channels[1].id]!.prefix(5).contains { $0 > 0 }, "the start is drawn too")
+    }
+
+    func testReplacementCopyLosesNothing() {
+        boot(); until("device") { $0.deviceConnected }
+        call { engine.startRecording($0) }; until("recording") { $0.phase == .recording }
+        usleep(3_000_000); engine.injectFault(role: .primary, stall: false, error: ENXIO)
+        until("fallback") { $0.phase == .recording && $0.take?.destinations.first?.role == .fallback }
+        usleep(1_000_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(300_000)
+        let a = sessions("main")[0], b = sessions("fallback")[0]
+        func raw(_ s: SavedSession) -> Data { Data(try! Data(contentsOf: s.folder.appendingPathComponent(s.info.tracks[0].file)).dropFirst(80)) }
+        let kept = raw(a), next = raw(b)
+        XCTAssertGreaterThan(kept.count, 48000 * 3)
+        XCTAssertEqual(next.prefix(48000 * 3), kept.prefix(48000 * 3), "it starts again from the very beginning")
+    }
+
+    func testStereoMixLoopAndExport() throws {
+        boot(); call { engine.startRecording($0) }; until("recording") { $0.phase == .recording }
+        usleep(1_500_000); XCTAssertNil(call { engine.addMarker(name: "Song: One", $0) }); usleep(1_600_000); XCTAssertNil(call { engine.addMarker(name: "Two", $0) }); usleep(1_600_000)
+        XCTAssertNotNil(exported(.mix, .all).1, "locked while recording")
+        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(300_000)
+        XCTAssertNil(call { engine.loadLatest($0) })
+        config.stereoMix = true; engine.update(config: config)
+        XCTAssertNotNil(call { engine.play($0) }, "needs a device for the mix")
+        config.mixDeviceUID = SimulatedBackend.uid; config.mixOutput = 7; config.channels[0].level = -60; engine.update(config: config)
+        XCTAssertNil(call { engine.play($0) }); usleep(700_000)
+        XCTAssertEqual(engine.levels().playback[0], 0, accuracy: 0.0001); XCTAssertTrue(engine.levels().playback[1...].contains { $0 > 0.0001 })
+        config.stereoMix = false; engine.update(config: config); until("switching outputs pauses") { $0.phase == .paused }
+
+        XCTAssertNotNil(call { engine.setLoop(from: 1, to: 1.1, $0) })
+        XCTAssertNil(call { engine.setLoop(from: 1, to: 2, $0) })
+        XCTAssertEqual(snap.playback?.loopStart ?? 0, 1, accuracy: 0.001); XCTAssertEqual(snap.playback?.loopEnd ?? 0, 2, accuracy: 0.001)
+        engine.seek(to: 1.8); XCTAssertNil(call { engine.play($0) }); usleep(1_500_000)
+        XCTAssertLessThan(snap.playback!.position, 2.01); call { engine.pause($0) }
+        XCTAssertNil(call { engine.goToMarker(2, $0) }); XCTAssertEqual(snap.playback!.position, snap.playback!.markers[1].seconds, accuracy: 0.01)
+        XCTAssertNotNil(call { engine.goToMarker(3, $0) })
+
+        func names(_ u: URL?) throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: XCTUnwrap(u).path).sorted() }
+        XCTAssertEqual(try names(exported(.mix, .songs).0), ["01 Song- One.wav", "02 Two.wav"])
+        engine.setMuted(true, channel: config.channels[1].id)
+        let part = exported(.tracks, .loop).0
+        XCTAssertEqual(try names(part), ["01 Ch 1.wav", "03 Ch 3.wav", "04 Ch 4.wav"])
+        var i = vsc_wav_info(); XCTAssertEqual(vsc_wav_read_info(part!.appendingPathComponent("01 Ch 1.wav").path, &i), 0); XCTAssertEqual(i.frames, 48000)
+        engine.describeMarker(snap.playback!.markers[0].id, note: "Key of G", color: 3); until("noted") { $0.playback?.markers[0].note == "Key of G" }
+        XCTAssertEqual(sessions("main").count, 1, "exports are not mistaken for recordings")
+    }
+    private func exported(_ k: ExportKind, _ r: ExportRange) -> (URL?, String?) {
+        let b = Box<(URL?, String?)>((nil, nil)), s = DispatchSemaphore(value: 0)
+        engine.export(k, r) { x in switch x { case .success(let u): b.value = (u, nil); case .failure(let e): b.value = (nil, e.localizedDescription) }; s.signal() }
+        s.wait(); return b.value
+    }
+
+    func testOlderSettingsStillLoad() throws {
+        let old = #"{"channels":[{"id":"\#(UUID().uuidString)","name":"Kick","input":1,"output":2,"armed":false}],"schedule":[]}"#
+        let c = try JSON.decoder.decode(AppConfig.self, from: Data(old.utf8))
+        XCTAssertEqual(c.channels[0].gains.left, 1); XCTAssertEqual(c.channels[0].gains.right, 1); XCTAssertEqual(c.preRecordSeconds, 10); XCTAssertFalse(c.stereoMix)
+        XCTAssertEqual(try JSON.decoder.decode(AppConfig.self, from: JSON.encoder.encode(c)), c)
     }
 
     func testRemoteRules() {

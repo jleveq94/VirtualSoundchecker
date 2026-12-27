@@ -94,8 +94,18 @@ vsc_capture *vsc_capture_create(void);
 void vsc_capture_destroy(vsc_capture *c);
 /// Which device channel each meter follows. VSC_NO_CHANNEL for none.
 void vsc_capture_set_meters(vsc_capture *c, const int32_t *input_channels, uint32_t count);
-/// Returns false when both slots are taken.
-bool vsc_capture_attach(vsc_capture *c, vsc_recorder *r);
+/// Keeps the last `seconds` of these inputs in memory so recordings can begin before they were
+/// asked for. Replaces any earlier history. count == 0 turns it off. Returns false if out of memory.
+bool vsc_capture_set_history(vsc_capture *c, const int32_t *input_channels, uint32_t count,
+                             double sample_rate, double seconds);
+/// Position in the history, in frames. 0 without one.
+uint64_t vsc_capture_history_position(vsc_capture *c);
+/// Starts recording from history position `from`, or the oldest audio still held after it.
+/// UINT64_MAX starts now. `history` receives the frames taken from the past and may be NULL.
+/// Returns false when every slot is taken.
+bool vsc_capture_attach(vsc_capture *c, vsc_recorder *r, uint64_t from, uint64_t *_Nullable history);
+/// Smoothed share of each buffer period the audio callback uses. 1 is overload.
+float vsc_capture_load(vsc_capture *c);
 /// After this returns the audio thread will never touch `r` again.
 void vsc_capture_detach(vsc_capture *c, vsc_recorder *r);
 /// Call before (re)starting a device. The time since the last buffer becomes silence, so
@@ -133,10 +143,28 @@ void vsc_player_set_playing(vsc_player *p, bool playing);
 void vsc_player_seek(vsc_player *p, uint64_t frame);
 /// end == 0 disables looping.
 void vsc_player_set_loop(vsc_player *p, uint64_t start, uint64_t end);
-void vsc_player_set_gain(vsc_player *p, uint32_t track, float gain);
+/// Left and right gains. Only `left` is used when tracks go to their own outputs.
+void vsc_player_set_gain(vsc_player *p, uint32_t track, float left, float right);
+void vsc_player_set_output(vsc_player *p, uint32_t track, int32_t output_channel);
+/// Mixes every track to one pair of outputs through a limiter. left < 0 returns to one output per track.
+void vsc_player_set_stereo(vsc_player *p, int32_t left, int32_t right, float master);
 float vsc_player_take_peak(vsc_player *p, uint32_t track);
 void vsc_player_get_status(vsc_player *p, vsc_player_status *out);
 void vsc_player_process(vsc_player *p, const vsc_out_view *out, uint32_t out_count, uint32_t frames);
+
+// ---------------------------------------------------------------- Export
+
+/// Called with 0...1. Return false to cancel.
+typedef bool (*vsc_progress)(void *_Nullable context, double fraction);
+
+/// Mixes part of a recording to a new 24-bit stereo WAV. Never overwrites. An unfinished file is removed.
+/// Returns 0 or an errno value (ECANCELED when cancelled). NULL paths are silent.
+int vsc_export_mix(const char *const *paths, const float *left, const float *right, uint32_t count,
+                   float master, uint64_t start, uint64_t frames, const char *out,
+                   vsc_progress _Nullable progress, void *_Nullable context);
+/// Copies part of a mono WAV to a new file, bit for bit.
+int vsc_export_part(const char *in, uint64_t start, uint64_t frames, const char *out,
+                    vsc_progress _Nullable progress, void *_Nullable context);
 
 uint64_t vsc_now_ns(void);
 

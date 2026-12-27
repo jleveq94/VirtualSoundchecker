@@ -64,6 +64,8 @@ public struct PlaybackStatus: Equatable, Sendable {
     public var position: Double
     public var length: Double
     public var loop: Bool
+    public var loopStart: Double
+    public var loopEnd: Double
     public var markers: [Marker]
     public var tracks: [Track]
 }
@@ -86,6 +88,9 @@ public struct Snapshot: Equatable, Sendable {
     public var events: [LogEvent] = []
     public var freeBytes: Int64?
     public var hoursLeft: Double?
+    /// Whole percent of each audio buffer period spent handling audio.
+    public var audioLoad = 0
+    public var export: ExportStatus?
 
     public init() {}
 
@@ -122,6 +127,9 @@ public final class Engine: @unchecked Sendable {
     static let abandonAfter = 60.0               // no writer progress: give up on that drive
     static let createTimeout = 8.0
     static let retryAfter = 15.0
+    /// History kept beyond the pre-record time. Longer than it takes to notice a dead drive, so a
+    /// replacement copy starts before the failure instead of after it.
+    static let historyExtra = 10.0
 
     // MARK: Types
     private struct Request {
@@ -135,7 +143,10 @@ public final class Engine: @unchecked Sendable {
         var rate: Double?
         var startedAt: Date?
         var gapsBefore: UInt32 = 0
+        /// Where in the capture history this recording begins.
+        var from: UInt64 = 0
     }
+    private struct HistoryKey: Equatable { var rate: Double; var inputs: [Int32]; var seconds: Double }
 
     private final class Destination {
         enum State { case creating, running, finishing }
@@ -153,7 +164,8 @@ public final class Engine: @unchecked Sendable {
         var status = vsc_recorder_status()
         var progressAt = Engine.uptime()
         var cancelled = false
-        var attachedAt = 0.0
+        /// Uptime of its first sample, which may predate its creation.
+        var beganAt = 0.0
         var waveform: Waveform?
         init(role: SessionInfo.Role, root: String, takeID: UUID) { self.role = role; self.root = root; self.takeID = takeID }
         func healthy(_ t: Double) -> Bool {
@@ -168,6 +180,10 @@ public final class Engine: @unchecked Sendable {
         var tracks: [PlaybackStatus.Track]
         var playing = false
         var loop = false
+        /// Frames, while looping.
+        var loopRange: (UInt64, UInt64) = (0, 0)
+        /// Set by hand rather than from the markers.
+        var loopByHand = false
         var outputUID: String
         var callbacks: UInt64 = 0
         var callbackAt = Engine.uptime()
@@ -225,6 +241,12 @@ public final class Engine: @unchecked Sendable {
     /// Drawn while recording. Its zero is the moment the first copy started.
     private var liveWave: Waveform?
     private var liveOrigin = 0.0
+    /// Levels from just before now, so a recording that begins in the past can draw its start.
+    private var recent: [(at: Double, peaks: [Float])] = []
+    private var history: HistoryKey?
+    private var audioLoad = 0
+    private var exportJob: ExportJob?
+    private let exportQueue = DispatchQueue(label: "vsc.export", qos: .utility)
     private var waveformVersion = 0
     private let waveQueue = DispatchQueue(label: "vsc.waveform", qos: .utility)
     private var takePeaks: [Float] = []
@@ -291,12 +313,13 @@ public final class Engine: @unchecked Sendable {
     public func shutdown(completion: @escaping @Sendable () -> Void) {
         queue.async { [self] in
             shuttingDown = true
+            exportJob?.cancel()
             unloadPlayback()
             endTake(reason: nil)
             let deadline = Self.uptime() + 20
             @Sendable func wait() {
                 pollDestinations()
-                if (dests.isEmpty && pendingWrites == 0) || Self.uptime() > deadline {
+                if (dests.isEmpty && pendingWrites == 0 && exportJob == nil) || Self.uptime() > deadline {
                     timer?.cancel()
                     backend.stopInput()
                     completion()
@@ -322,6 +345,10 @@ public final class Engine: @unchecked Sendable {
             if new.channels.map(\.input) != old.channels.map(\.input) { applyMeters() }
             if new.primaryFolder != old.primaryFolder || new.backupFolder != old.backupFolder { freeAt = -100; retryAt = [:] }
             if new.deviceUID != old.deviceUID || new.sampleRate != old.sampleRate, request == nil { stopInput(); inputRetryAt = 0 }
+            // Changing where playback goes stops it first: never move live audio to new outputs.
+            if new.stereoMix != old.stereoMix || new.mixDeviceUID != old.mixDeviceUID || new.mixOutput != old.mixOutput
+                || new.playbackDeviceUID != old.playbackDeviceUID { pausePlayback() }
+            applyOutputs()
             // Editing the service that is recording moves its stop time.
             if let o = request?.occurrence, let a = old.schedule.first(where: { $0.id == o.eventID }),
                let b = new.schedule.first(where: { $0.id == o.eventID }), a.stopMinute != b.stopMinute,
@@ -390,6 +417,9 @@ public final class Engine: @unchecked Sendable {
         guard !name.isEmpty else { return }
         editMarkers(done) { m in for i in m.indices where m[i].id == id { m[i].name = name } }
     }
+    public func describeMarker(_ id: UUID, note: String, color: Int?, _ done: Completion? = nil) {
+        editMarkers(done) { m in for i in m.indices where m[i].id == id { m[i].note = note; m[i].color = color } }
+    }
     public func deleteMarker(_ id: UUID, _ done: Completion? = nil) { editMarkers(done) { $0.removeAll { $0.id == id } } }
     public func moveMarker(_ id: UUID, to seconds: Double, _ done: Completion? = nil) {
         perform(done) { [self] in
@@ -411,7 +441,7 @@ public final class Engine: @unchecked Sendable {
         s.info.markers.sort { $0.seconds < $1.seconds }
         try SessionLibrary.write(s.info, to: s.folder)
         playback?.session = s
-        if playback?.loop == true, let p = playbackStatus() { applyLoop(at: p.position) }
+        if playback?.loop == true, playback?.loopByHand == false, let p = playbackStatus() { applyLoop(at: p.position) }
     }
 
     public func load(_ session: SavedSession, _ done: Completion? = nil) { perform(done) { [self] in try loadPlayback(session) } }
@@ -442,7 +472,8 @@ public final class Engine: @unchecked Sendable {
             var s = vsc_player_status()
             vsc_player_get_status(p.player, &s)
             if s.finished || s.position >= s.length { vsc_player_seek(p.player, 0) }
-            p.outputUID = config.playbackDeviceUID ?? config.deviceUID ?? ""
+            if config.stereoMix, config.mixDeviceUID == nil { throw EngineError("Choose where to send the stereo mix first.") }
+            p.outputUID = (config.stereoMix ? config.mixDeviceUID : config.playbackDeviceUID ?? config.deviceUID) ?? ""
             try backend.startOutput(uid: p.outputUID, sampleRate: p.rate, player: p.player)
             vsc_player_set_playing(p.player, true)
             p.playing = true
@@ -461,7 +492,7 @@ public final class Engine: @unchecked Sendable {
         perform(done) { [self] in
             guard let p = playback else { throw EngineError("Choose a recording first.") }
             vsc_player_seek(p.player, UInt64(max(0, seconds) * p.rate))
-            if p.loop { applyLoop(at: max(0, seconds)) }
+            if p.loop, !p.loopByHand { applyLoop(at: max(0, seconds)) }
         }
     }
 
@@ -479,11 +510,34 @@ public final class Engine: @unchecked Sendable {
         }
     }
 
+    /// Markers count from 1 in time order.
+    public func goToMarker(_ number: Int, _ done: Completion? = nil) {
+        queue.async { [self] in
+            guard let s = playbackStatus() else { done?("Choose a recording first."); return }
+            let times = s.markers.map(\.seconds).sorted()
+            guard times.indices.contains(number - 1) else { done?("There is no marker \(number)."); return }
+            seek(to: times[number - 1], done)
+        }
+    }
+
+    /// Loops exactly this stretch.
+    public func setLoop(from start: Double, to end: Double, _ done: Completion? = nil) {
+        perform(done) { [self] in
+            guard let s = playbackStatus() else { throw EngineError("Choose a recording first.") }
+            let a = min(max(0, start), s.length), b = min(max(0, end), s.length)
+            guard b - a >= 0.5 else { throw EngineError("That loop is too short.") }
+            playback!.loop = true
+            playback!.loopByHand = true
+            loop(UInt64(a * playback!.rate), UInt64(b * playback!.rate))
+        }
+    }
+
     /// Loops the section between the markers around the playhead, or the whole recording.
     public func setLoop(_ on: Bool, _ done: Completion? = nil) {
         perform(done) { [self] in
             guard let s = playbackStatus() else { throw EngineError("Choose a recording first.") }
             playback?.loop = on
+            playback?.loopByHand = false
             if on { applyLoop(at: s.position) } else { vsc_player_set_loop(playback!.player, 0, 0) }
         }
     }
@@ -508,9 +562,83 @@ public final class Engine: @unchecked Sendable {
         let solo = p.tracks.contains { soloed.contains($0.channelID) }
         for t in p.tracks {
             let on = !muted.contains(t.channelID) && (!solo || soloed.contains(t.channelID))
-            vsc_player_set_gain(p.player, UInt32(t.id), on ? 1 : 0)
+            // Back to the console every track plays exactly as recorded; faders shape the stereo mix only.
+            let g = !on ? (0, 0) : config.stereoMix ? config.channels.first { $0.id == t.channelID }?.gains ?? (1, 1) : (1, 1)
+            vsc_player_set_gain(p.player, UInt32(t.id), g.0, g.1)
         }
     }
+
+    private func applyOutputs() {
+        guard let p = playback else { return }
+        for i in p.tracks.indices {
+            guard let now = config.channels.first(where: { $0.id == p.tracks[i].channelID }) else { continue }
+            playback!.tracks[i].output = now.output
+            vsc_player_set_output(p.player, UInt32(i), Int32((now.output ?? 0) - 1))
+        }
+        let first = config.stereoMix ? Int32(config.mixOutput - 1) : -1
+        vsc_player_set_stereo(p.player, first, first < 0 ? -1 : first + 1, masterGain)
+        applyGains()
+    }
+    private var masterGain: Float { config.mixLevel <= Channel.silence ? 0 : Float(pow(10, config.mixLevel / 20)) }
+
+    // MARK: Export
+
+    /// Writes a stereo mix or separate tracks into the recording's Exports folder. Muted tracks are left out.
+    public func export(_ kind: ExportKind, _ range: ExportRange, _ done: @escaping @Sendable (Result<URL, Error>) -> Void) {
+        queue.async { [self] in
+            do {
+                guard request == nil else { throw EngineError("Export is locked while recording.") }
+                guard exportJob == nil else { throw EngineError("An export is already running.") }
+                guard let p = playback, let s = playbackStatus() else { throw EngineError("Open a recording first.") }
+                let info = p.session.info, length = UInt64(s.length * p.rate), title = SessionLibrary.safeName(info.title)
+                let solo = p.tracks.contains { soloed.contains($0.channelID) }
+                let sources: [ExportJob.Source] = info.tracks.map { t in
+                    let path = p.session.folder.appendingPathComponent(t.file).path
+                    let on = !muted.contains(t.channelID) && (!solo || soloed.contains(t.channelID)) && FileManager.default.fileExists(atPath: path)
+                    let g = config.channels.first { $0.id == t.channelID }?.gains ?? (1, 1)
+                    return ExportJob.Source(path: path, name: t.file, left: g.0, right: g.1, audible: on)
+                }
+                guard sources.contains(where: \.audible) else { throw EngineError("Every track is muted.") }
+                let parts: [ExportJob.Part]
+                switch range {
+                case .all: parts = [.init(name: title, start: 0, frames: length)]
+                case .loop:
+                    guard p.loop, p.loopRange.1 > p.loopRange.0 else { throw EngineError("Set a loop first.") }
+                    parts = [.init(name: title, start: p.loopRange.0, frames: p.loopRange.1 - p.loopRange.0)]
+                case .songs: parts = ExportJob.songs(info.markers, rate: p.rate, length: length)
+                }
+                guard !parts.isEmpty, length > 0 else { throw EngineError("Add a marker at the start of each song first.") }
+                let job = ExportJob(title: info.title, kind: kind, parts: parts, sources: sources, master: masterGain)
+                let need = job.size(bytesPerFrame: info.bitDepth / 8), root = p.session.folder.appendingPathComponent("Exports").path
+                exportJob = job
+                log(.ok, "Exporting “\(info.title)”.")
+                publish()
+                exportQueue.async { [weak self] in
+                    let result = Result { () -> URL in
+                        if let free = SessionLibrary.freeBytes(root), free < need + Self.startReserve { throw EngineError("There is not enough space on the drive to export this.") }
+                        let folder = try SessionLibrary.makeFolder(root: root, title: kind == .mix ? "Stereo mix" : "Tracks", date: Date())
+                        do { try job.run(in: folder) } catch {
+                            // Nothing in this new folder is worth keeping half finished.
+                            try? FileManager.default.removeItem(at: folder)
+                            throw error
+                        }
+                        return folder
+                    }
+                    guard let self else { return }
+                    self.queue.async {
+                        self.exportJob = nil
+                        switch result {
+                        case .success(let u): self.log(.ok, "Exported to \(u.path)")
+                        case .failure(let e): self.log(.warning, e.localizedDescription)
+                        }
+                        self.publish()
+                        done(result)
+                    }
+                }
+            } catch { done(.failure(error)) }
+        }
+    }
+    public func cancelExport() { queue.async { self.exportJob?.cancel() } }
 
     public func waveform() -> Waveform? { levelLock.lock(); defer { levelLock.unlock() }; return waveStore }
     private func setWaveform(_ w: Waveform?) {
@@ -537,6 +665,7 @@ public final class Engine: @unchecked Sendable {
         supervisePlayback()
         refreshFreeSpace()
         if tickCount % 100 == 1, request != nil { saveResume() }
+        if tickCount % 20 == 1 { audioLoad = Int((vsc_capture_load(capture) * 100).rounded(.up)) }
         publish()
     }
 
@@ -563,6 +692,7 @@ public final class Engine: @unchecked Sendable {
         let want = request?.deviceUID ?? config.deviceUID
         let t = Self.uptime()
         guard let want else { if inputUID != nil { stopInput() }; return }
+        defer { keepHistory() }
 
         if inputUID != nil {
             let n = vsc_capture_callback_count(capture)
@@ -605,14 +735,32 @@ public final class Engine: @unchecked Sendable {
         }
     }
 
+    /// Keeps the last few seconds of every channel in memory while the device runs.
+    private func keepHistory() {
+        guard let rate = inputRate, !(request != nil && history?.rate == rate) else { return }
+        let inputs = Set(config.channels.compactMap(\.input)).sorted().map { Int32($0 - 1) }
+        let most = Double(ProcessInfo.processInfo.physicalMemory) / 10 / (Double(max(1, inputs.count)) * rate * 4)
+        let key = HistoryKey(rate: rate, inputs: inputs, seconds: min(Double(config.preRecordSeconds) + Self.historyExtra, max(2, most)))
+        guard key != history else { return }
+        history = key
+        request?.from = 0
+        if !vsc_capture_set_history(capture, inputs, UInt32(inputs.count), rate, key.seconds) {
+            log(.warning, "Not enough memory to pre-record. Recording itself is not affected.")
+        }
+    }
+
     // MARK: Recording
 
     private func beginTake(title: String, occurrence: Occurrence?, stopAt: Date?) throws {
         guard let uid = config.deviceUID else { throw EngineError("Choose an audio device first.") }
-        let armed = config.channels.filter { $0.armed && $0.input != nil }
+        let armed = config.channels.filter(config.records)
         guard !armed.isEmpty else { throw EngineError("Add at least one channel with an input first.") }
+        exportJob?.cancel()         // the drive belongs to the recording now
+        keepHistory()
+        let now = vsc_capture_history_position(capture), before = UInt64(Double(config.preRecordSeconds) * (inputRate ?? 0))
         unloadPlayback()
         request = Request(title: title, date: clock(), occurrence: occurrence, stopAt: stopAt, channels: armed, deviceUID: uid)
+        request?.from = now > before ? now - before : 0
         retryAt = [:]
         rateFixTried = false
         takePeaks = Array(repeating: 0, count: config.channels.count)
@@ -716,16 +864,24 @@ public final class Engine: @unchecked Sendable {
             d.recorder = rec
             d.folder = folder
             d.info = info
-            if d.cancelled || !vsc_capture_attach(capture, rec) {
+            var past: UInt64 = 0
+            if d.cancelled || !vsc_capture_attach(capture, rec, request?.from ?? .max, &past) {
                 d.state = .finishing
                 vsc_recorder_request_stop(rec)
                 return
             }
             d.state = .running
             d.progressAt = Self.uptime()
-            d.attachedAt = d.progressAt
-            if liveWave == nil { liveWave = Waveform(); liveOrigin = d.attachedAt }
-            if request?.startedAt == nil { request?.startedAt = clock() }
+            // Without audio right now the history is stale and the recorder will not use it.
+            let head = audioFlowing ? Double(past) / info.sampleRate : 0
+            d.beganAt = d.progressAt - head
+            d.info!.startDate = clock().addingTimeInterval(-head)
+            if liveWave == nil {
+                liveWave = Waveform()
+                liveOrigin = d.beganAt
+                for r in recent where r.at >= liveOrigin { draw(r.peaks, at: r.at - liveOrigin) }
+            }
+            if request?.startedAt == nil { request?.startedAt = d.info!.startDate }
             lastProblem["create-\(d.root)"] = nil
             if d.role != .backup { log(.ok, "Recording \(info.tracks.count) tracks to \(folder.path)") }
         }
@@ -793,7 +949,7 @@ public final class Engine: @unchecked Sendable {
 
     /// Taken the moment a copy stops, before a following recording resets the meters.
     private func keepPeaks(_ d: Destination) {
-        d.waveform = liveWave?.dropping(seconds: d.attachedAt - liveOrigin)
+        d.waveform = liveWave?.dropping(seconds: d.beganAt - liveOrigin)
         for i in d.info!.tracks.indices {
             guard let c = config.channels.firstIndex(where: { $0.id == d.info!.tracks[i].channelID }), takePeaks.indices.contains(c) else { continue }
             d.info!.tracks[i].peakDB = takePeaks[c] > 0 ? Double(20 * log10(takePeaks[c])) : nil
@@ -896,7 +1052,7 @@ public final class Engine: @unchecked Sendable {
             throw EngineError("Could not open the recording: \(String(cString: strerror(err)))")
         }
         playback = Playback(player: p, session: s, rate: info.sampleRate, tracks: tracks, outputUID: "")
-        applyGains()
+        applyOutputs()
         setWaveform(nil)
         waveQueue.async { [weak self] in
             let w = Waveform.load(s)
@@ -926,6 +1082,11 @@ public final class Engine: @unchecked Sendable {
         let at = UInt64(seconds * p.rate)
         let start = marks.last { $0 <= at } ?? 0
         let end = marks.first { $0 > at && $0 >= start + UInt64(p.rate) } ?? s.length
+        loop(start, end)
+    }
+    private func loop(_ start: UInt64, _ end: UInt64) {
+        guard let p = playback else { return }
+        playback!.loopRange = (start, end)
         vsc_player_set_loop(p.player, start, end)
     }
 
@@ -947,7 +1108,8 @@ public final class Engine: @unchecked Sendable {
         var s = vsc_player_status()
         vsc_player_get_status(p.player, &s)
         return PlaybackStatus(folder: p.session.folder, title: p.session.info.title, position: Double(s.position) / p.rate,
-                              length: Double(s.length) / p.rate, loop: p.loop, markers: p.session.info.markers, tracks: p.tracks)
+                              length: Double(s.length) / p.rate, loop: p.loop, loopStart: p.loop ? Double(p.loopRange.0) / p.rate : 0,
+                              loopEnd: p.loop ? Double(p.loopRange.1) / p.rate : 0, markers: p.session.info.markers, tracks: p.tracks)
     }
 
     // MARK: Meters
@@ -968,10 +1130,12 @@ public final class Engine: @unchecked Sendable {
             clips[i] = vsc_capture_clip_count(capture, UInt32(i))
             l.clipped.append(clips[i] > 0)
         }
+        let t = Self.uptime(), peaks = audioFlowing ? l.inputs : []
+        recent.append((t, peaks))
+        if let first = recent.first, t - first.at > Double(config.preRecordSeconds) + 12 { recent.removeFirst(recent.count > 400 ? 2 : 1) }
         if request != nil, liveWave != nil {
-            let at = Self.uptime() - liveOrigin
-            l.position = at
-            for (i, c) in config.channels.enumerated() where c.armed && c.input != nil { liveWave?.note(audioFlowing ? l.inputs[i] : 0, c.id, at: at) }
+            l.position = t - liveOrigin
+            draw(peaks, at: l.position)
         } else if let p = playbackStatus() { l.position = p.position }
         if let p = playback { l.playback = p.tracks.indices.map { vsc_player_take_peak(p.player, UInt32($0)) } }
         levelLock.lock()
@@ -981,6 +1145,10 @@ public final class Engine: @unchecked Sendable {
         levelStore = l
         if request != nil, tickCount % 10 == 0 { waveStore = liveWave }
         levelLock.unlock()
+    }
+
+    private func draw(_ peaks: [Float], at seconds: Double) {
+        for (i, c) in config.channels.enumerated() where config.records(c) { liveWave?.note(peaks.indices.contains(i) ? peaks[i] : 0, c.id, at: seconds) }
     }
 
     // MARK: Health
@@ -1004,7 +1172,7 @@ public final class Engine: @unchecked Sendable {
     }
 
     private func bytesPerSecond() -> Double {
-        let n = config.channels.filter { $0.armed && $0.input != nil }.count
+        let n = config.channels.filter(config.records).count
         return Double(n) * (inputRate ?? 48000) * Double(config.bitDepth == 32 ? 4 : 3)
     }
 
@@ -1031,11 +1199,14 @@ public final class Engine: @unchecked Sendable {
         else if !audioFlowing { add("device", request == nil ? .warning : .problem, "Connecting to audio device", config.deviceName ?? "") }
         else { add("device", .ok, dev?.name ?? "Audio device", "\(dev?.inputs ?? 0) in, \(dev?.outputs ?? 0) out at \(Int(inputRate ?? 0)) Hz") }
 
-        let armed = config.channels.filter(\.armed)
+        let armed = config.channels.filter { $0.armed || config.recordEverything }
         let bad = armed.filter { $0.input == nil || (dev != nil && $0.input! > dev!.inputs) }
         if armed.isEmpty { add("channels", .problem, "No channels", "Add channels to record.") }
         else if !bad.isEmpty { add("channels", .warning, "Check inputs", "Not available on this device: " + bad.prefix(5).map(\.name).joined(separator: ", ")) }
-        else { add("channels", .ok, "\(armed.count) channels ready", "") }
+        else {
+            let off = config.channels.count - armed.count
+            add("channels", .ok, "\(armed.count) channels ready", off == 0 ? "" : off == 1 ? "1 channel is not armed and will not be recorded." : "\(off) channels are not armed and will not be recorded.")
+        }
 
         let outs = config.channels.compactMap(\.output)
         if Set(outs).count != outs.count { add("outputs", .warning, "Shared outputs", "Two channels play back to the same output.") }
@@ -1117,6 +1288,8 @@ public final class Engine: @unchecked Sendable {
         s.events = events
         s.freeBytes = freeSpace[config.primaryFolder] ?? nil
         s.hoursLeft = hoursLeft(config.primaryFolder)
+        s.audioLoad = inputRate == nil ? 0 : audioLoad
+        s.export = exportJob.map { ExportStatus(title: $0.title, fraction: ($0.fraction * 100).rounded() / 100) }
         guard s != published else { return }
         published = s
         onSnapshot?(s)

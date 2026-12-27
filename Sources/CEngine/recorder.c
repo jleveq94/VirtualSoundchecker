@@ -34,6 +34,11 @@ struct vsc_recorder {
     bool started;
     uint64_t pending_gap;
 
+    // The past. Set before attaching; `began` publishes it together with `splice` to the writer.
+    vsc_history *history;
+    uint64_t from, splice;  // history[from, splice) comes before ring[0]
+    _Atomic int began;
+
     _Atomic uint64_t timeline, written, dropped, gap_frames, heartbeat;
     _Atomic uint32_t gap_count;
     _Atomic int state, error, stop, refs;
@@ -48,6 +53,7 @@ struct vsc_recorder {
 };
 
 static void free_recorder(vsc_recorder *r) {
+    if (r->history) vsc_history_unref(r->history);
     if (r->fds) for (uint32_t i = 0; i < r->cfg.track_count; i++) if (r->fds[i] >= 0) close(r->fds[i]);
     free(r->fds); free(r->channels); free(r->ring); free(r->scratch); free(r);
 }
@@ -64,24 +70,32 @@ static int write_header(vsc_recorder *r, uint32_t t) {
     return vsc_pwrite_all(r->fds[t], h, sizeof h, 0);
 }
 
-static void convert(uint8_t *dst, const float *src, uint32_t n, uint32_t bits) {
-    if (bits == 32) { memcpy(dst, src, (size_t)n * 4); return; }
-    for (uint32_t i = 0; i < n; i++) {
-        float x = src[i] * 8388608.0f;
-        // Written so NaN falls through to 0.
-        int32_t v = x >= 8388607.0f ? 8388607 : x <= -8388608.0f ? -8388608 : x == x ? (int32_t)lrintf(x) : 0;
-        dst[0] = (uint8_t)v; dst[1] = (uint8_t)(v >> 8); dst[2] = (uint8_t)(v >> 16);
-        dst += 3;
-    }
+/// True while history frames from `at` onwards are safe to read.
+static bool still_held(vsc_history *h, uint64_t at, uint64_t margin) {
+    atomic_thread_fence(memory_order_acquire);
+    return atomic_load(&h->reserve) + margin <= at + h->cap;
 }
 
-/// Writes n frames to every file at the current position. src_index == UINT64_MAX means silence.
-static int write_block(vsc_recorder *r, uint64_t src_index, uint32_t n) {
+/// Fills scratch with n frames of history for one track. Silence if it was overwritten first.
+static void from_history(vsc_recorder *r, vsc_history *h, uint32_t t, uint64_t at, uint32_t n) {
+    uint32_t col = 0;
+    while (col < h->count && h->channels[col] != r->channels[t]) col++;
+    if (r->channels[t] >= 0 && col < h->count && still_held(h, at, h->margin / 2)) {
+        vsc_wav_encode(r->scratch, h->ring + col * h->cap + at % h->cap, n, r->cfg.bits);
+        if (still_held(h, at, 0)) return;
+    }
+    memset(r->scratch, 0, (size_t)n * (r->cfg.bits / 8));
+}
+
+/// Writes n frames to every file at the current position, from `h` if given, otherwise from the
+/// ring. src_index == UINT64_MAX means silence.
+static int write_block(vsc_recorder *r, vsc_history *h, uint64_t src_index, uint32_t n) {
     uint32_t bytes = r->cfg.bits / 8;
     uint64_t off = VSC_WAV_HEADER_SIZE + r->pos * bytes;
     if (src_index == UINT64_MAX) memset(r->scratch, 0, (size_t)n * bytes);
     for (uint32_t t = 0; t < r->cfg.track_count; t++) {
-        if (src_index != UINT64_MAX) convert(r->scratch, r->ring + t * r->cap + src_index % r->cap, n, r->cfg.bits);
+        if (h) from_history(r, h, t, src_index, n);
+        else if (src_index != UINT64_MAX) vsc_wav_encode(r->scratch, r->ring + t * r->cap + src_index % r->cap, n, r->cfg.bits);
         uint64_t began = vsc_now_ns();
         for (;;) {
             while (atomic_load(&r->fault_stall)) vsc_sleep_ms(5);
@@ -113,11 +127,28 @@ static int write_block(vsc_recorder *r, uint64_t src_index, uint32_t n) {
 static int write_silence(vsc_recorder *r, uint64_t frames) {
     while (frames) {
         uint32_t n = frames > r->chunk ? r->chunk : (uint32_t)frames;
-        int e = write_block(r, UINT64_MAX, n);
+        int e = write_block(r, NULL, UINT64_MAX, n);
         if (e) return e;
         frames -= n;
     }
     return 0;
+}
+
+/// Live audio waits in the ring meanwhile.
+static int write_history(vsc_recorder *r) {
+    vsc_history *h = r->history;
+    int e = 0;
+    for (uint64_t at = r->from; at < r->splice && !e;) {
+        uint64_t n = r->splice - at, to_wrap = h->cap - at % h->cap;
+        if (n > to_wrap) n = to_wrap;
+        if (n > r->chunk) n = r->chunk;
+        if (!still_held(h, at, h->margin / 2)) atomic_fetch_add(&r->dropped, n);
+        e = write_block(r, h, at, (uint32_t)n);
+        at += n;
+    }
+    r->history = NULL;
+    vsc_history_unref(h);
+    return e;
 }
 
 static int drain(vsc_recorder *r, bool all) {
@@ -142,7 +173,7 @@ static int drain(vsc_recorder *r, bool all) {
         uint64_t n = limit < r->chunk ? limit : r->chunk;
         uint64_t to_wrap = r->cap - tail % r->cap;
         if (n > to_wrap) n = to_wrap;
-        int e = write_block(r, tail, (uint32_t)n);
+        int e = write_block(r, NULL, tail, (uint32_t)n);
         if (e) return e;
         atomic_store_explicit(&r->tail, tail + n, memory_order_release);
     }
@@ -171,7 +202,11 @@ static void *writer_main(void *arg) {
     while (!e) {
         while (atomic_load(&r->fault_stall)) vsc_sleep_ms(5);
         bool stop = atomic_load_explicit(&r->stop, memory_order_acquire);
-        e = drain(r, stop);
+        // `began` is loaded after `stop`: once stopped, the audio thread has said all it will say.
+        if (atomic_load_explicit(&r->began, memory_order_acquire)) {
+            if (r->history) e = write_history(r);
+            if (!e) e = drain(r, stop);
+        }
         if (!e && stop) { e = write_silence(r, r->final_gap); break; }
         atomic_fetch_add_explicit(&r->heartbeat, 1, memory_order_relaxed);
         vsc_sleep_ms(20);
@@ -269,7 +304,24 @@ void vsc_recorder_test_set_fault(vsc_recorder *r, int stall, int err) {
 
 uint32_t vsc_recorder_rate(const vsc_recorder *r) { return r->cfg.sample_rate; }
 
+void vsc_recorder_set_history(vsc_recorder *r, vsc_history *h, uint64_t from) {
+    atomic_fetch_add(&h->refs, 1);
+    r->history = h;
+    r->from = from;
+}
+
 // ------------------------------------------------------------ audio thread
+
+void vsc_recorder_rt_splice(vsc_recorder *r, const vsc_history *now) {
+    if (r->started || !r->history) return;
+    uint64_t head = atomic_load_explicit(&r->history->head, memory_order_relaxed);
+    uint64_t valid = atomic_load_explicit(&r->history->valid, memory_order_relaxed);
+    if (r->from < valid) r->from = valid;
+    // A history that has been replaced no longer joins up with the present.
+    if (r->from > head || now != r->history) r->from = head;
+    r->splice = head;
+    atomic_fetch_add_explicit(&r->timeline, head - r->from, memory_order_relaxed);
+}
 
 void vsc_recorder_rt_gap(vsc_recorder *r, uint64_t frames) {
     if (!r->started || !frames) return;      // an outage before the first sample is not a gap
@@ -282,7 +334,7 @@ void vsc_recorder_rt_gap(vsc_recorder *r, uint64_t frames) {
 void vsc_recorder_rt_push(vsc_recorder *r, const vsc_in_view *in, uint32_t in_count, uint32_t frames) {
     uint64_t head = atomic_load_explicit(&r->head, memory_order_relaxed);
     uint64_t tail = atomic_load_explicit(&r->tail, memory_order_acquire);
-    r->started = true;
+    if (!r->started) { r->started = true; atomic_store_explicit(&r->began, 1, memory_order_release); }
     atomic_fetch_add_explicit(&r->timeline, frames, memory_order_relaxed);
     bool room = r->cap - (head - tail) >= frames;
     if (room && r->pending_gap) {

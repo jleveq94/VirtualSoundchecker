@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <math.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -191,4 +192,26 @@ int vsc_wav_repair(const char *path, bool *changed) {
     }
     close(fd);
     return e;
+}
+
+void vsc_wav_decode(float *dst, const uint8_t *b, size_t n, const vsc_wav_info *i) {
+    size_t block = (size_t)i->channels * (i->bits / 8);
+    for (size_t k = 0; k < n; k++, b += block) {
+        if (i->is_float) memcpy(&dst[k], b, 4);
+        else if (i->bits == 16) dst[k] = (float)(int16_t)(b[0] | b[1] << 8) / 32768.0f;
+        else if (i->bits == 24)
+            dst[k] = (float)((int32_t)((uint32_t)b[0] << 8 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 24) >> 8) / 8388608.0f;
+        else dst[k] = (float)((double)(int32_t)((uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24) / 2147483648.0);
+    }
+}
+
+void vsc_wav_encode(uint8_t *dst, const float *src, uint32_t n, uint32_t bits) {
+    if (bits == 32) { memcpy(dst, src, (size_t)n * 4); return; }
+    for (uint32_t i = 0; i < n; i++) {
+        float x = src[i] * 8388608.0f;
+        // Written so NaN falls through to 0.
+        int32_t v = x >= 8388607.0f ? 8388607 : x <= -8388608.0f ? -8388608 : x == x ? (int32_t)lrintf(x) : 0;
+        dst[0] = (uint8_t)v; dst[1] = (uint8_t)(v >> 8); dst[2] = (uint8_t)(v >> 16);
+        dst += 3;
+    }
 }

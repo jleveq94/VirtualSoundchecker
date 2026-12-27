@@ -256,17 +256,29 @@ struct ChannelsView: View {
 
     private func row(_ i: Int, _ c: Channel) -> some View {
         HStack(spacing: 12) {
-            Group {
-                Toggle("Record \(c.name)", isOn: bind(c, \.armed)).labelsHidden().frame(width: 50)
-                TextField("Name", text: bind(c, \.name)).textFieldStyle(.roundedBorder).frame(width: 190)
-                PortMenu(title: "Input", count: model.device?.inputs ?? 0, names: model.device?.inputNames ?? [], selection: bind(c, \.input)).frame(width: 130)
-                PortMenu(title: "Playback output", count: model.playbackDevice?.outputs ?? 0, names: model.playbackDevice?.outputNames ?? [],
-                         selection: bind(c, \.output)).frame(width: 130)
-            }.disabled(model.isRecording)
+            if model.isRecording { fixedCells(c) } else { editCells(c) }
             MeterView(index: i, playback: false).frame(height: 10).opacity(c.armed ? 1 : 0.35)
             Button { model.config.channels.removeAll { $0.id == c.id } } label: { Image(systemName: "minus.circle") }
                 .buttonStyle(.plain).foregroundStyle(.secondary).disabled(model.isRecording).accessibilityLabel("Remove \(c.name)")
         }
+    }
+
+    /// Plain, readable text while recording: nothing here can be changed, and people need to read it.
+    @ViewBuilder private func fixedCells(_ c: Channel) -> some View {
+        Image(systemName: c.armed ? "record.circle.fill" : "circle").foregroundStyle(c.armed ? Color.red : Color.secondary)
+            .frame(width: 50).accessibilityLabel(c.armed ? "Recording" : "Not recording")
+        Text(c.name).fontWeight(.medium).lineLimit(1).frame(width: 190, height: 22, alignment: .leading)
+        Text(c.input.map(String.init) ?? "None").foregroundStyle(.secondary).frame(width: 130, alignment: .leading)
+        Text(c.output.map(String.init) ?? "None").foregroundStyle(.secondary).frame(width: 130, alignment: .leading)
+    }
+
+    @ViewBuilder private func editCells(_ c: Channel) -> some View {
+        Toggle("Record \(c.name)", isOn: bind(c, \.armed)).labelsHidden().frame(width: 50)
+        TextField("Name", text: bind(c, \.name)).textFieldStyle(.roundedBorder).frame(width: 190)
+        PortMenu(title: "Input", count: model.device?.inputs ?? 0, names: model.device?.inputNames ?? [], selection: bind(c, \.input))
+            .frame(width: 130)
+        PortMenu(title: "Playback output", count: model.playbackDevice?.outputs ?? 0, names: model.playbackDevice?.outputNames ?? [],
+                 selection: bind(c, \.output)).frame(width: 130)
     }
 
     /// Looks the channel up by id each time, so a stale binding can never touch the wrong row.

@@ -59,8 +59,14 @@ try {
 	await until('recording interrupts playback', (s) => s.phase === 'recording' && !s.playback)
 	c.send({ cmd: 'stop' }); await until('stopped', (s) => s.phase === 'idle')
 	const p = pid(); process.kill(p, 'SIGKILL'); await sleep(4000)
+	const reopen = async () => { state = null; execFileSync('open', ['-n', '--env', 'VSC_DEMO=1', '--env', `VSC_SUPPORT_DIR=${dir}`, app]); await until('reopened', (s) => s.deviceConnected) }
 	if (pid()) throw new Error('relaunched although nothing was recording')
 	console.log('ok   stays closed when nothing was recording')
+	await reopen()
+	spawnSync('osascript', ['-e', 'tell application id "com.virtualsoundcheck.recorder" to quit'], { timeout: 15000 })
+	for (let i = 0; i < 100 && pid(); i++) await sleep(100)
+	if (pid()) throw new Error('did not quit when asked')
+	console.log('ok   quits normally')
 	console.log('end-to-end passed')
 } catch (e) {
 	console.log('::error::' + e.message)

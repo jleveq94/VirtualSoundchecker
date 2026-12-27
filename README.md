@@ -1,5 +1,10 @@
 # Virtual Soundcheck
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/logo-for-dark.png">
+  <img src="docs/logo/logo-for-light.png" width="420" alt="Virtual Soundcheck logo">
+</picture>
+
 A Mac app that records every channel of your console during a service, then plays it back through the same channels so you can soundcheck without the band. Runs on Apple silicon and Intel Macs, macOS 13 or later.
 
 ## Set up

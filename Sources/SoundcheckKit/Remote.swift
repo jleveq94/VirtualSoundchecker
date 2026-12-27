@@ -43,7 +43,7 @@ public struct RemoteState: Encodable, Equatable, Sendable {
         remaining = s.take?.stopAt.map { max(0, $0.timeIntervalSince(now)) }
         scheduled = s.take?.scheduled ?? false
         copies = s.take?.destinations.filter(\.healthy).count ?? 0
-        markers = s.take?.markers ?? 0
+        markers = s.take?.markers.count ?? s.playback?.markers.count ?? 0
         hoursLeft = s.hoursLeft
         device = s.deviceName
         deviceConnected = s.deviceConnected

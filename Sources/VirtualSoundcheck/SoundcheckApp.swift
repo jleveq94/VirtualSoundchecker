@@ -16,7 +16,7 @@ struct SoundcheckApp: App {
             CommandMenu("Control") {
                 Button("Start Recording") { model.record() }.keyboardShortcut("r").disabled(model.isRecording)
                 Button("Stop Recording…") { model.confirmStop() }.keyboardShortcut(".").disabled(!model.isRecording)
-                Button("Add Marker") { model.marker() }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(!model.isRecording)
+                Button("Add Marker") { model.marker() }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(!model.isRecording && model.snapshot.playback == nil)
                 Divider()
                 Button("Play or Pause") { model.playPause() }.keyboardShortcut("p").disabled(model.snapshot.playback == nil)
             }

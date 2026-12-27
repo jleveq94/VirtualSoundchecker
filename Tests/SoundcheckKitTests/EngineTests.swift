@@ -221,6 +221,45 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(SessionLibrary.read(old)?.info.frames, 48000)
     }
 
+    func testMixMarkersAndWaveform() {
+        config.channels[3].armed = false
+        boot(); call { engine.startRecording($0) }; until("recording") { $0.phase == .recording }
+        let ids = config.channels.map(\.id)
+        engine.setMuted(true, channel: ids[0])           // must not affect what is recorded
+        XCTAssertNil(call { engine.addMarker(name: "One", $0) })
+        XCTAssertNil(call { engine.renameMarker(snap.take!.markers[0].id, to: "Opener", $0) })
+        usleep(2_500_000); XCTAssertGreaterThan(engine.waveform()?.channels[ids[0]]?.count ?? 0, 5)
+        call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(300_000)
+        let s = sessions("main")[0]
+        XCTAssertEqual(s.info.markers.map(\.name), ["Opener"])
+        XCTAssertGreaterThan(s.info.tracks[0].peakDB ?? -100, -60)
+        XCTAssertNil(call { engine.load(s, $0) })
+        until("waveform") { _ in engine.waveform() != nil }
+        let w = engine.waveform()!
+        XCTAssertEqual(Set(w.channels.keys), Set(ids[0..<3]))
+        XCTAssertEqual(Double(w.channels[ids[1]]!.count) * w.binSeconds, s.info.duration, accuracy: 0.5)
+        XCTAssertTrue(w.channels[ids[1]]!.contains { $0 > 100 })
+        try! FileManager.default.removeItem(at: s.folder.appendingPathComponent(Waveform.file))
+        XCTAssertTrue(Waveform.load(s).channels[ids[1]]!.contains { $0 > 100 }, "rebuilt from audio")
+
+        XCTAssertNil(call { engine.addMarker(name: "Late", at: 2, $0) })
+        XCTAssertNil(call { engine.addMarker(at: 1, $0) })
+        let m = snap.playback!.markers
+        XCTAssertNil(call { engine.moveMarker(m.last!.id, to: 0.5, $0) }); XCTAssertNil(call { engine.deleteMarker(m[0].id, $0) })
+        XCTAssertEqual(SessionLibrary.read(s.folder)!.info.markers.map(\.seconds), [0.5, 1])
+
+        func heard() -> [Bool] {
+            engine.seek(to: 0.2); XCTAssertNil(call { engine.play($0) }); usleep(300_000)
+            var h = [false, false, false]
+            for _ in 0..<12 { for (i, v) in engine.levels().playback.enumerated() where v > 0.0001 { h[i] = true }; usleep(50_000) }
+            call { engine.pause($0) }; usleep(3_200_000)   // let the meters fall
+            return h
+        }
+        XCTAssertEqual(heard(), [false, true, true])
+        engine.setSolo(true, channel: ids[2]); XCTAssertEqual(heard(), [false, false, true])
+        engine.setSolo(true, channel: ids[3], only: true); XCTAssertEqual(heard(), [false, true, true], "solo on an absent track is ignored")
+    }
+
     func testRemoteRules() {
         boot()
         let out = Box<[String]>([])

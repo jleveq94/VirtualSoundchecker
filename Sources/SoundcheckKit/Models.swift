@@ -94,10 +94,17 @@ public struct AppConfig: Codable, Equatable, Sendable {
     }
 }
 
-public struct Marker: Codable, Equatable, Sendable {
+public struct Marker: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
     public var name: String
     public var seconds: Double
-    public init(name: String, seconds: Double) { self.name = name; self.seconds = seconds }
+    public init(id: UUID = UUID(), name: String, seconds: Double) { self.id = id; self.name = name; self.seconds = seconds }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decode(String.self, forKey: .name)
+        seconds = try c.decode(Double.self, forKey: .seconds)
+    }
 }
 
 /// Stored as `session.json` beside the audio.

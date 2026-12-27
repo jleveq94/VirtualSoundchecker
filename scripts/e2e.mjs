@@ -40,7 +40,7 @@ try {
 	if (pid() === first) throw new Error('same process?')
 	await sleep(2000)
 	c.send({ cmd: 'stop' })
-	await until('stopped', (s) => s.phase === 'idle')
+	await until('stopped', (s) => s.phase === 'idle' || s.phase === 'paused')
 	const list = readdirSync(main).map((f) => ({ f, i: JSON.parse(readFileSync(path.join(main, f, 'session.json'))) }))
 	const status = list.map((x) => x.i.status).sort().join()
 	if (status !== 'complete,recovered') throw new Error(`unexpected sessions: ${status}`)
@@ -57,7 +57,7 @@ try {
 	await until('playing', (s) => s.phase === 'playing' && s.playback.position > 0.3)
 	c.send({ cmd: 'record' })
 	await until('recording interrupts playback', (s) => s.phase === 'recording' && !s.playback)
-	c.send({ cmd: 'stop' }); await until('stopped', (s) => s.phase === 'idle')
+	c.send({ cmd: 'stop' }); await until('stopped', (s) => s.phase === 'idle' || s.phase === 'paused')
 	const p = pid(); process.kill(p, 'SIGKILL'); await sleep(4000)
 	const reopen = async () => { state = null; execFileSync('open', ['-n', '--env', 'VSC_DEMO=1', '--env', `VSC_SUPPORT_DIR=${dir}`, app]); await until('reopened', (s) => s.deviceConnected) }
 	if (pid()) throw new Error('relaunched although nothing was recording')

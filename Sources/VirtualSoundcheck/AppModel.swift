@@ -11,6 +11,7 @@ import UserNotifications
 
     @Published var config: AppConfig { didSet { if config != oldValue { apply() } } }
     @Published private(set) var snapshot = Snapshot()
+    @Published private(set) var waveform: Waveform?
     @Published private(set) var sessions: [SavedSession] = []
     @Published private(set) var remoteError: String?
     @Published var errorMessage: String?
@@ -23,6 +24,8 @@ import UserNotifications
     private let store = ConfigStore(directory: Paths.support)
     private let server: RemoteServer
     private var timer: Timer?
+    private var waveformAt = Date.distantPast
+    private var openWhenSaved = false
     private var activity: NSObjectProtocol?
     private var awake: NSObjectProtocol?
 
@@ -63,10 +66,13 @@ import UserNotifications
             MainActor.assumeIsolated {
                 // Nothing to draw when no window is visible.
                 guard NSApp.occlusionState.contains(.visible) else { return }
-                MeterHub.shared.update(AppModel.shared.engine.levels())
+                let l = AppModel.shared.engine.levels()
+                MeterHub.shared.update(l)
+                PlayheadHub.shared.update(l.position)
             }
         }
         RunLoop.main.add(t, forMode: .common)
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in MainActor.assumeIsolated { AppModel.shared.key(e) } ? nil : e }
         timer = t
         guard !isDemo else { return }
         AVCaptureDevice.requestAccess(for: .audio) { granted in
@@ -76,8 +82,14 @@ import UserNotifications
     }
 
     private func receive(_ s: Snapshot) {
-        let was = snapshot.phase
+        let was = snapshot.phase, version = snapshot.waveformVersion, hadTake = snapshot.take != nil
         snapshot = s
+        if s.waveformVersion != version { waveform = engine.waveform() }
+        else if s.take != nil, Date().timeIntervalSince(waveformAt) > 1 { waveformAt = Date(); waveform = engine.waveform() }
+        if hadTake, s.take == nil { openWhenSaved = true }
+        if s.take != nil { openWhenSaved = false }
+        // Leave what was just recorded on the timeline, ready to play.
+        if openWhenSaved, s.phase == .idle { openWhenSaved = false; engine.loadLatest() }
         if s.phase != was, s.phase == .idle || was == .finishing { refreshSessions() }
         if (s.take != nil) != (activity != nil) { updateActivity(recording: s.take != nil) }
     }
@@ -113,6 +125,22 @@ import UserNotifications
 
     // MARK: Actions
 
+    /// Single-key shortcuts, except while typing or answering a dialog. None of them can stop a recording.
+    private func key(_ e: NSEvent) -> Bool {
+        guard e.modifierFlags.intersection([.command, .control, .option]).isEmpty, NSApp.modalWindow == nil,
+              let w = e.window, w.attachedSheet == nil, !(w.firstResponder is NSText) else { return false }
+        if e.charactersIgnoringModifiers?.lowercased() == "m", isRecording || snapshot.playback != nil { if !e.isARepeat { marker() }; return true }
+        guard snapshot.playback != nil else { return false }
+        switch e.keyCode {
+        case 49: if !e.isARepeat { playPause() }
+        case 123: engine.jumpMarker(forward: false)
+        case 124: engine.jumpMarker(forward: true)
+        case 37: if !e.isARepeat { toggleLoop() }
+        default: return false
+        }
+        return true
+    }
+
     private var report: Engine.Completion { { e in if let e { Task { @MainActor in AppModel.shared.errorMessage = e } } } }
 
     func record() { engine.startRecording(title: nil, report) }
@@ -126,6 +154,10 @@ import UserNotifications
         if a.runModal() == .alertSecondButtonReturn { engine.stopRecording(report) }
     }
     func marker() { engine.addMarker(report) }
+    func addMarker(at seconds: Double) {
+        // A live recording can only be marked at the present moment.
+        engine.addMarker(at: isRecording ? nil : seconds, report)
+    }
     func extend() { engine.extend(minutes: 15, report) }
     func load(_ s: SavedSession) { engine.load(s, report) }
     func playPause() { engine.playPause(report) }

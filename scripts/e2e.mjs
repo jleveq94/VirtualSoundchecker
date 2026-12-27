@@ -2,7 +2,7 @@
 //   node scripts/e2e.mjs "dist/Virtual Soundcheck.app"
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { Client } from '../companion/src/client.js'
 
@@ -64,5 +64,14 @@ try {
 } catch (e) {
 	console.log('::error::' + e.message)
 	if (existsSync(path.join(dir, 'events.log'))) console.log(readFileSync(path.join(dir, 'events.log'), 'utf8'))
+	await sleep(5000)      // macOS writes crash reports a little later
+	const reports = path.join(homedir(), 'Library/Logs/DiagnosticReports')
+	for (const f of existsSync(reports) ? readdirSync(reports).filter((f) => f.startsWith('VirtualSoundcheck')).slice(0, 2) : []) {
+		const text = readFileSync(path.join(reports, f), 'utf8'), r = JSON.parse(text.slice(text.indexOf('\n')))
+		console.log(f, JSON.stringify({ exception: r.exception, termination: r.termination, asi: r.asi }))
+		const t = r.threads[r.faultingThread]
+		console.log('thread', r.faultingThread, t.name ?? t.queue ?? '')
+		for (const x of t.frames.slice(0, 25)) console.log('  frame', r.usedImages[x.imageIndex]?.name, x.symbol ?? x.imageOffset, x.sourceFile ?? '', x.sourceLine ?? '')
+	}
 	process.exitCode = 1
 } finally { c.close(); const p = pid(); if (p) process.kill(p, 'SIGKILL') }

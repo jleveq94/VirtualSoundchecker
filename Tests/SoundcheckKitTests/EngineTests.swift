@@ -109,6 +109,7 @@ final class EngineTests: XCTestCase {
         boot(); call { engine.startRecording($0) }
         until("recording") { $0.phase == .recording }
         sim.setFrozen(true); until("noticed") { $0.phase == .waiting }
+        for _ in 0..<40 { XCTAssertNotEqual(snap.phase, .recording, "must never claim to record while restarting"); usleep(100_000) }
         sim.setFrozen(false); until("back") { $0.phase == .recording }
     }
 

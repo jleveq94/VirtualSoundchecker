@@ -195,7 +195,11 @@ public final class Engine: @unchecked Sendable {
     private var inputError: String?
     private var inputRetryAt = 0.0
     private var callbacks: UInt64 = 0
+    /// Gives a freshly started device time to deliver before it is judged.
     private var callbackAt = 0.0
+    /// When audio last really arrived. The only basis for telling anyone that recording works.
+    private var audioAt = -100.0
+    private var audioFlowing: Bool { inputRate != nil && Self.uptime() - audioAt < 1.5 }
 
     private var request: Request?
     private var dests: [Destination] = []
@@ -488,7 +492,11 @@ public final class Engine: @unchecked Sendable {
 
         if inputUID != nil {
             let n = vsc_capture_callback_count(capture)
-            if n != callbacks { callbacks = n; callbackAt = t }
+            if n != callbacks { callbacks = n; callbackAt = t; audioAt = t }
+            if lastProblem["device"] != nil, audioFlowing {
+                lastProblem["device"] = nil
+                if request != nil { log(.ok, "Audio device connected.") }
+            }
             let rate = backend.inputRate()
             if inputUID != want || rate == nil || t - callbackAt > 2 {
                 if request != nil { problem("device", "Audio device stopped responding. Reconnecting…") }
@@ -511,12 +519,10 @@ public final class Engine: @unchecked Sendable {
         inputRetryAt = t + 1
         do {
             let rate = try backend.startInput(uid: want, sampleRate: request?.rate ?? config.sampleRate, capture: capture)
-            let back = inputError != nil || lastProblem["device"] != nil
             inputUID = want
             inputRate = rate
             inputError = nil
             callbackAt = t
-            if request != nil, back { log(.ok, "Audio device connected."); lastProblem["device"] = nil }
             if let r = request?.rate, r != rate { rollOver(to: rate) }
         } catch {
             devicesDirty = true
@@ -913,15 +919,15 @@ public final class Engine: @unchecked Sendable {
         if let r = request {
             let t = Self.uptime()
             let copies = dests.filter { $0.healthy(t) }.count
-            if copies == 0 || inputRate == nil { add("rec", .problem, "Not recording", "“\(r.title)” should be recording. Still trying.") }
+            if copies == 0 || !audioFlowing { add("rec", .problem, "Not recording", "“\(r.title)” should be recording. Still trying.") }
             else if dests.contains(where: { $0.status.dropped_frames > 0 }) { add("rec", .warning, "Recording with drop-outs", "A drive could not keep up at some point.") }
             else { add("rec", .ok, "Recording", copies == 1 ? "1 copy is being written." : "\(copies) copies are being written.") }
         }
 
         if config.deviceUID == nil { add("device", .problem, "No audio device", "Choose the console or interface to record from.") }
         else if let e = inputError { add("device", .problem, "Audio device unavailable", e) }
-        else if inputRate == nil { add("device", .warning, "Connecting to audio device", config.deviceName ?? "") }
-        else { add("device", .ok, dev?.name ?? "Audio device", "\(dev?.inputs ?? 0) in, \(dev?.outputs ?? 0) out at \(Int(inputRate!)) Hz") }
+        else if !audioFlowing { add("device", request == nil ? .warning : .problem, "Connecting to audio device", config.deviceName ?? "") }
+        else { add("device", .ok, dev?.name ?? "Audio device", "\(dev?.inputs ?? 0) in, \(dev?.outputs ?? 0) out at \(Int(inputRate ?? 0)) Hz") }
 
         let armed = config.channels.filter(\.armed)
         let bad = armed.filter { $0.input == nil || (dev != nil && $0.input! > dev!.inputs) }
@@ -976,7 +982,7 @@ public final class Engine: @unchecked Sendable {
     private func currentPhase() -> Phase {
         if request != nil {
             let t = Self.uptime()
-            return inputRate != nil && t - callbackAt < 2 && dests.contains { $0.healthy(t) } ? .recording : .waiting
+            return audioFlowing && dests.contains { $0.healthy(t) } ? .recording : .waiting
         }
         if dests.contains(where: { $0.state == .finishing }) { return .finishing }
         if let p = playback { return p.playing ? .playing : .paused }
@@ -987,7 +993,7 @@ public final class Engine: @unchecked Sendable {
         var s = Snapshot()
         s.phase = currentPhase()
         s.devices = devices
-        s.deviceConnected = inputRate != nil
+        s.deviceConnected = audioFlowing
         s.deviceName = devices.first { $0.uid == config.deviceUID }?.name ?? config.deviceName ?? ""
         s.sampleRate = inputRate ?? 0
         if let r = request {

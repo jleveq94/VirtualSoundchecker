@@ -8,6 +8,8 @@
 #ifndef VSC_ENGINE_H
 #define VSC_ENGINE_H
 
+#pragma clang diagnostic ignored "-Wnullability-completeness"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -148,8 +150,6 @@ uint64_t vsc_now_ns(void);
 extern "C" {
 #endif
 /// AudioDeviceIOProcs. Client data is the vsc_capture / vsc_player.
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
 OSStatus vsc_capture_ioproc(AudioObjectID dev, const AudioTimeStamp *_Nonnull now,
                             const AudioBufferList *_Nonnull in, const AudioTimeStamp *_Nonnull in_time,
                             AudioBufferList *_Nonnull out, const AudioTimeStamp *_Nonnull out_time,
@@ -158,7 +158,6 @@ OSStatus vsc_player_ioproc(AudioObjectID dev, const AudioTimeStamp *_Nonnull now
                             const AudioBufferList *_Nonnull in, const AudioTimeStamp *_Nonnull in_time,
                             AudioBufferList *_Nonnull out, const AudioTimeStamp *_Nonnull out_time,
                             void *_Nullable client);
-#pragma clang diagnostic pop
 #ifdef __cplusplus
 }
 #endif

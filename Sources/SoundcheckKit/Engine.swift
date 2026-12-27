@@ -20,6 +20,9 @@ public struct Check: Equatable, Sendable, Identifiable {
     public var level: Level
     public var title: String
     public var detail: String
+    public init(id: String, level: Level, title: String, detail: String) {
+        self.id = id; self.level = level; self.title = title; self.detail = detail
+    }
 }
 
 public struct LogEvent: Equatable, Sendable, Identifiable {
@@ -79,6 +82,8 @@ public struct Snapshot: Equatable, Sendable {
     public var freeBytes: Int64?
     public var hoursLeft: Double?
 
+    public init() {}
+
     /// Worst current condition, for the status light.
     public var health: Check.Level { checks.map(\.level).max() ?? .ok }
 }
@@ -88,6 +93,7 @@ public struct Levels: Sendable {
     public var inputs: [Float] = []
     public var clipped: [Bool] = []
     public var playback: [Float] = []
+    public init() {}
 }
 
 private func cString(_ s: String) -> UnsafePointer<CChar> { UnsafePointer(strdup(s)!) }

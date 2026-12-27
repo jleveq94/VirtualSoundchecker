@@ -8,6 +8,8 @@ extension Check.Level {
     }
 }
 
+func kHz(_ rate: Double) -> String { String(format: "%g kHz", rate / 1000) }
+
 func clock(_ s: Double) -> String {
     let n = Int(max(0, s)); return String(format: "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60)
 }
@@ -144,22 +146,24 @@ struct MeterView: View {
     @EnvironmentObject var model: LevelModel
     let index: Int
     var playback = false
+    private static let scale = Gradient(stops: [
+        Gradient.Stop(color: .green, location: 0), Gradient.Stop(color: .green, location: 0.68), Gradient.Stop(color: .yellow, location: 0.8),
+        Gradient.Stop(color: .orange, location: 0.92), Gradient.Stop(color: .red, location: 1),
+    ])
 
     var body: some View {
         let l = playback ? model.levels.playback : model.levels.inputs
         let v = l.indices.contains(index) ? l[index] : 0
         let clip = !playback && model.levels.clipped.indices.contains(index) && model.levels.clipped[index]
         let db = v > 0.00001 ? 20 * log10(Double(v)) : -100
-        HStack(spacing: 5) {
+        return HStack(spacing: 5) {
             Canvas { ctx, size in
                 let f = max(0, min(1, (db + 60) / 60))
                 ctx.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 3), with: .color(.white.opacity(0.08)))
                 guard f > 0 else { return }
-                let stops = Gradient(stops: [.init(color: .green, location: 0), .init(color: .green, location: 0.68),
-                                             .init(color: .yellow, location: 0.8), .init(color: .orange, location: 0.92), .init(color: .red, location: 1)])
                 ctx.clip(to: Path(CGRect(x: 0, y: 0, width: size.width * f, height: size.height)))
                 ctx.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 3),
-                         with: .linearGradient(stops, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
+                         with: .linearGradient(Self.scale, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
             }.frame(height: 9)
             if !playback {
                 Circle().fill(clip ? Color.red : .white.opacity(0.1)).frame(width: 9, height: 9).help(clip ? "This input clipped" : "")
@@ -197,35 +201,59 @@ struct ChannelsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Picker("Audio device", selection: Binding(get: { model.config.deviceUID }, set: choose)) {
-                    Text("Choose…").tag(String?.none)
-                    ForEach(model.snapshot.devices.filter { $0.inputs > 0 }) { d in Text("\(d.name)  (\(d.inputs) in, \(d.outputs) out)").tag(String?.some(d.uid)) }
-                    if let uid = model.config.deviceUID, model.device == nil {
-                        Text("\(model.config.deviceName ?? "Saved device")  (not connected)").tag(String?.some(uid))
-                    }
-                }.frame(maxWidth: 440)
-                if model.snapshot.deviceConnected { Text("\(model.snapshot.sampleRate / 1000, specifier: "%g") kHz").foregroundStyle(.secondary) }
-                Spacer()
-                Button("Clear Clips") { model.engine.resetClips() }
-                Button("Name List…") { names = model.config.channels.map(\.name).joined(separator: "\n"); showNames = true }
-                Menu("Add Channels") {
-                    if let d = model.device, d.inputs > model.config.channels.count { Button("All \(d.inputs) inputs") { addAll(d.inputs) }; Divider() }
-                    ForEach([1, 8, 16, 32], id: \.self) { n in Button("\(n)") { model.config.addChannels(n) } }
-                }.fixedSize()
-            }.padding(.horizontal, 16).padding(.bottom, 10).disabled(model.isRecording)
-
+            toolbar.padding(.horizontal, 16).padding(.bottom, 10).disabled(model.isRecording)
             if model.config.channels.isEmpty { empty } else { table }
         }
-        .sheet(isPresented: $showNames) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Channel names").font(.headline)
-                Text("One per line, in channel order. Paste straight from a patch sheet.").foregroundStyle(.secondary)
-                TextEditor(text: $names).font(.body.monospaced()).frame(width: 360, height: 360)
-                HStack { Spacer(); Button("Cancel") { showNames = false }.keyboardShortcut(.cancelAction)
-                    Button("Apply") { model.config.applyNames(names); showNames = false }.keyboardShortcut(.defaultAction) }
-            }.padding(20)
+        .sheet(isPresented: $showNames) { nameSheet }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 14) {
+            devicePicker.frame(maxWidth: 440)
+            if model.snapshot.deviceConnected { Text(kHz(model.snapshot.sampleRate)).foregroundStyle(.secondary) }
+            Spacer()
+            Button("Clear Clips") { model.engine.resetClips() }
+            Button("Name List…") {
+                names = model.config.channels.map(\.name).joined(separator: "\n")
+                showNames = true
+            }
+            addMenu
         }
+    }
+
+    private var devicePicker: some View {
+        let usable: [AudioDevice] = model.snapshot.devices.filter { $0.inputs > 0 }
+        let selection = Binding<String?>(get: { model.config.deviceUID }, set: { choose($0) })
+        return Picker("Audio device", selection: selection) {
+            Text("Choose…").tag(String?.none)
+            ForEach(usable) { d in Text(verbatim: "\(d.name)  (\(d.inputs) in, \(d.outputs) out)").tag(String?.some(d.uid)) }
+            if let uid = model.config.deviceUID, !usable.contains(where: { $0.uid == uid }) {
+                Text(verbatim: "\(model.config.deviceName ?? "Saved device")  (not connected)").tag(String?.some(uid))
+            }
+        }
+    }
+
+    private var addMenu: some View {
+        Menu("Add Channels") {
+            if let d = model.device, d.inputs > model.config.channels.count {
+                Button("All \(d.inputs) inputs") { addAll(d.inputs) }
+                Divider()
+            }
+            ForEach([1, 8, 16, 32], id: \.self) { (n: Int) in Button("\(n)") { model.config.addChannels(n) } }
+        }.fixedSize()
+    }
+
+    private var nameSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Channel names").font(.headline)
+            Text("One per line, in channel order. Paste straight from a patch sheet.").foregroundStyle(.secondary)
+            TextEditor(text: $names).font(.body.monospaced()).frame(width: 360, height: 360)
+            HStack {
+                Spacer()
+                Button("Cancel") { showNames = false }.keyboardShortcut(.cancelAction)
+                Button("Apply") { model.config.applyNames(names); showNames = false }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(20)
     }
 
     private var empty: some View {
@@ -311,23 +339,30 @@ struct SoundcheckView: View {
     private var sessions: some View {
         ScrollView {
             LazyVStack(spacing: 2) {
-                ForEach(model.sessions.filter { $0.info.status != .recording }) { s in
-                    let on = model.snapshot.playback?.folder.path == s.folder.path
-                    Button { model.load(s) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack {
-                                Text(s.info.title).fontWeight(.medium).lineLimit(1); Spacer()
-                                Text(clock(s.info.duration)).monospacedDigit().foregroundStyle(.secondary)
-                            }
-                            Text(caption(s)).font(.caption).foregroundStyle(.secondary)
-                        }.padding(9).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(on ? Color.accentColor.opacity(0.35) : Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([s.folder]) } }
-                }
+                ForEach(finished) { sessionRow($0) }
             }.padding(10)
         }.disabled(model.isRecording)
+    }
+
+    private var finished: [SavedSession] { model.sessions.filter { $0.info.status != .recording } }
+
+    private func sessionRow(_ s: SavedSession) -> some View {
+        let on: Bool = model.snapshot.playback?.folder.path == s.folder.path
+        let fill: Color = on ? Color.accentColor.opacity(0.35) : Color.white.opacity(0.04)
+        return Button { model.load(s) } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(s.info.title).fontWeight(.medium).lineLimit(1)
+                    Spacer()
+                    Text(clock(s.info.duration)).monospacedDigit().foregroundStyle(.secondary)
+                }
+                Text(caption(s)).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(9).frame(maxWidth: .infinity, alignment: .leading)
+            .background(fill, in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([s.folder]) } }
     }
 
     private func caption(_ s: SavedSession) -> String {
@@ -340,38 +375,62 @@ struct SoundcheckView: View {
 
     private func player(_ p: PlaybackStatus) -> some View {
         VStack(spacing: 12) {
-            HStack(spacing: 14) {
-                Button { model.engine.jumpMarker(forward: false) } label: { Image(systemName: "backward.end.fill") }.help("Previous marker").accessibilityLabel("Previous marker")
-                Button { model.playPause() } label: {
-                    Image(systemName: model.snapshot.phase == .playing ? "pause.fill" : "play.fill").font(.title2).frame(width: 34, height: 24)
-                }.keyboardShortcut(.space, modifiers: []).accessibilityLabel(model.snapshot.phase == .playing ? "Pause" : "Play")
-                Button { model.engine.jumpMarker(forward: true) } label: { Image(systemName: "forward.end.fill") }.help("Next marker").accessibilityLabel("Next marker")
-                Toggle(isOn: Binding(get: { p.loop }, set: { _ in model.toggleLoop() })) { Label("Loop", systemImage: "repeat") }
-                    .toggleStyle(.button).help("Repeats the section between markers, or the whole recording")
-                Spacer()
-                Text("\(clock(scrub ?? p.position)) / \(clock(p.length))").monospacedDigit().font(.title3)
-            }
-            Slider(value: Binding(get: { scrub ?? min(p.position, p.length) }, set: { scrub = $0 }), in: 0...max(p.length, 0.1)) { editing in
-                if !editing, let s = scrub { model.engine.seek(to: s); DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { scrub = nil } }
-            }.accessibilityLabel("Position")
-            if !p.markers.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack { ForEach(Array(p.markers.enumerated()), id: \.offset) { _, m in Button("\(m.name)  \(clock(m.seconds))") { model.engine.seek(to: m.seconds) } } }
-                }
-            }
+            transport(p)
+            timeline(p)
+            if !p.markers.isEmpty { markers(p) }
             Divider()
-            ScrollView {
-                LazyVStack(spacing: 6) {
-                    ForEach(p.tracks) { t in
-                        HStack(spacing: 12) {
-                            Toggle("Mute", isOn: Binding(get: { t.muted }, set: { model.engine.setMuted($0, track: t.id) })).toggleStyle(.button).controlSize(.small)
-                            Text(t.name).frame(width: 170, alignment: .leading).lineLimit(1)
-                            Text(t.output.map { "to output \($0)" } ?? "no output").foregroundStyle(.secondary).frame(width: 100, alignment: .leading)
-                            MeterView(index: t.id, playback: true)
-                        }
+            ScrollView { LazyVStack(spacing: 6) { ForEach(p.tracks) { trackRow($0) } } }
+        }.padding(16)
+    }
+
+    private func transport(_ p: PlaybackStatus) -> some View {
+        let playing: Bool = model.snapshot.phase == .playing
+        let loop = Binding<Bool>(get: { p.loop }, set: { _ in model.toggleLoop() })
+        return HStack(spacing: 14) {
+            Button { model.engine.jumpMarker(forward: false) } label: { Image(systemName: "backward.end.fill") }
+                .help("Previous marker").accessibilityLabel("Previous marker")
+            Button { model.playPause() } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill").font(.title2).frame(width: 34, height: 24)
+            }
+            .keyboardShortcut(.space, modifiers: []).accessibilityLabel(playing ? "Pause" : "Play")
+            Button { model.engine.jumpMarker(forward: true) } label: { Image(systemName: "forward.end.fill") }
+                .help("Next marker").accessibilityLabel("Next marker")
+            Toggle(isOn: loop) { Label("Loop", systemImage: "repeat") }
+                .toggleStyle(.button).help("Repeats the section between markers, or the whole recording")
+            Spacer()
+            Text(verbatim: "\(clock(scrub ?? p.position)) / \(clock(p.length))").monospacedDigit().font(.title3)
+        }
+    }
+
+    private func timeline(_ p: PlaybackStatus) -> some View {
+        let position = Binding<Double>(get: { scrub ?? min(p.position, p.length) }, set: { scrub = $0 })
+        return Slider(value: position, in: 0...max(p.length, 0.1)) { editing in
+            guard !editing, let s = scrub else { return }
+            model.engine.seek(to: s)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { scrub = nil }
+        }.accessibilityLabel("Position")
+    }
+
+    private func markers(_ p: PlaybackStatus) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack {
+                ForEach(p.markers.indices, id: \.self) { (i: Int) in
+                    Button { model.engine.seek(to: p.markers[i].seconds) } label: {
+                        Text(verbatim: "\(p.markers[i].name)  \(clock(p.markers[i].seconds))")
                     }
                 }
             }
-        }.padding(16)
+        }
+    }
+
+    private func trackRow(_ t: PlaybackStatus.Track) -> some View {
+        let muted = Binding<Bool>(get: { t.muted }, set: { model.engine.setMuted($0, track: t.id) })
+        let route: String = t.output.map { "to output \($0)" } ?? "no output"
+        return HStack(spacing: 12) {
+            Toggle("Mute", isOn: muted).toggleStyle(.button).controlSize(.small)
+            Text(t.name).frame(width: 170, alignment: .leading).lineLimit(1)
+            Text(route).foregroundStyle(.secondary).frame(width: 100, alignment: .leading)
+            MeterView(index: t.id, playback: true)
+        }
     }
 }

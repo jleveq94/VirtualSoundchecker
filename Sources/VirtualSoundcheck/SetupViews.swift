@@ -76,47 +76,67 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Recordings") {
-                folder("Save recordings to", model.config.primaryFolder) { if let f = model.chooseFolder("Choose where recordings are saved") { model.config.primaryFolder = f } }
-                if let b = model.config.backupFolder {
-                    folder("Backup copy", b) { if let f = model.chooseFolder("Choose a folder on a different drive") { model.config.backupFolder = f } }
-                    Button("Turn Off Backup Copy") { model.config.backupFolder = nil }
-                } else {
-                    LabeledContent("Backup copy") {
-                        Button("Choose Backup Drive…") { if let f = model.chooseFolder("Choose a folder on a different drive") { model.config.backupFolder = f } }
-                    }
-                }
-                if let h = model.snapshot.hoursLeft { LabeledContent("Space left", value: h > 99 ? "More than 99 hours" : String(format: "%.1f hours", h)) }
-            }.disabled(busy)
-            Section("Audio") {
-                Picker("Sample rate", selection: $model.config.sampleRate) {
-                    Text("Follow the console").tag(Double?.none)
-                    ForEach([44100.0, 48000, 88200, 96000], id: \.self) { Text("\($0 / 1000, specifier: "%g") kHz").tag(Double?.some($0)) }
-                }
-                Picker("File format", selection: $model.config.bitDepth) { Text("24-bit WAV").tag(24); Text("32-bit float WAV").tag(32) }
-                Picker("Play back through", selection: $model.config.playbackDeviceUID) {
-                    Text("Same as recording device").tag(String?.none)
-                    ForEach(model.snapshot.devices.filter { $0.outputs > 0 }) { Text($0.name).tag(String?.some($0.uid)) }
-                    if let u = model.config.playbackDeviceUID, !model.snapshot.devices.contains(where: { $0.uid == u }) { Text("Not connected").tag(String?.some(u)) }
-                }
-            }.disabled(busy)
+            recordings.disabled(busy)
+            audio.disabled(busy)
             Section("Reliability") {
                 Toggle("Keep this Mac awake", isOn: $model.config.keepAwake)
                 Toggle("Open at login", isOn: $model.launchAtLogin)
             }
-            Section("Bitfocus Companion") {
-                Toggle("Allow remote control", isOn: $model.config.remoteEnabled)
-                if model.config.remoteEnabled {
-                    TextField("Port", value: $model.config.remotePort, format: .number.grouping(.never))
-                    Toggle("Allow other computers on the network", isOn: $model.config.remoteAllowNetwork)
-                    SecureField("Passcode (optional)", text: $model.config.remotePasscode)
-                    if model.config.remoteAllowNetwork, model.config.remotePasscode.isEmpty {
-                        Text("Anyone on this network can start and stop recordings. Set a passcode unless the network is private.").font(.callout).foregroundStyle(.orange)
-                    }
-                    if let e = model.remoteError { Text(e).foregroundStyle(.red) }
-                }
-            }
+            remote
         }.formStyle(.grouped)
+    }
+
+    private func pickPrimary() { if let f = model.chooseFolder("Choose where recordings are saved") { model.config.primaryFolder = f } }
+    private func pickBackup() { if let f = model.chooseFolder("Choose a folder on a different drive") { model.config.backupFolder = f } }
+    private func hours(_ h: Double) -> String { h > 99 ? "More than 99 hours" : String(format: "%.1f hours", h) }
+
+    private var recordings: some View {
+        Section("Recordings") {
+            folder("Save recordings to", model.config.primaryFolder, pickPrimary)
+            if let b = model.config.backupFolder {
+                folder("Backup copy", b, pickBackup)
+                Button("Turn Off Backup Copy") { model.config.backupFolder = nil }
+            } else {
+                LabeledContent("Backup copy") { Button("Choose Backup Drive…", action: pickBackup) }
+            }
+            if let h = model.snapshot.hoursLeft { LabeledContent("Space left", value: hours(h)) }
+        }
+    }
+
+    private var audio: some View {
+        let players: [AudioDevice] = model.snapshot.devices.filter { $0.outputs > 0 }
+        let rates: [Double] = [44100, 48000, 88200, 96000]
+        return Section("Audio") {
+            Picker("Sample rate", selection: $model.config.sampleRate) {
+                Text("Follow the console").tag(Double?.none)
+                ForEach(rates, id: \.self) { (r: Double) in Text(kHz(r)).tag(Double?.some(r)) }
+            }
+            Picker("File format", selection: $model.config.bitDepth) {
+                Text("24-bit WAV").tag(24)
+                Text("32-bit float WAV").tag(32)
+            }
+            Picker("Play back through", selection: $model.config.playbackDeviceUID) {
+                Text("Same as recording device").tag(String?.none)
+                ForEach(players) { d in Text(d.name).tag(String?.some(d.uid)) }
+                if let u = model.config.playbackDeviceUID, !players.contains(where: { $0.uid == u }) { Text("Not connected").tag(String?.some(u)) }
+            }
+        }
+    }
+
+    private var remote: some View {
+        Section("Bitfocus Companion") {
+            Toggle("Allow remote control", isOn: $model.config.remoteEnabled)
+            if model.config.remoteEnabled {
+                TextField("Port", value: $model.config.remotePort, format: .number.grouping(.never))
+                Toggle("Allow other computers on the network", isOn: $model.config.remoteAllowNetwork)
+                SecureField("Passcode (optional)", text: $model.config.remotePasscode)
+                if model.config.remoteAllowNetwork, model.config.remotePasscode.isEmpty {
+                    Text("Anyone on this network can start and stop recordings. Set a passcode unless the network is private.")
+                        .font(.callout).foregroundStyle(.orange)
+                }
+                if let e = model.remoteError { Text(e).foregroundStyle(.red) }
+            }
+        }
     }
 
     private func folder(_ title: String, _ path: String, _ choose: @escaping () -> Void) -> some View {

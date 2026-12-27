@@ -82,5 +82,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: out }
-      - run: gh release create "$GITHUB_REF_NAME" out/VirtualSoundchecker-mac/*.dmg out/companion-module/*.tgz --generate-notes -R "$GITHUB_REPOSITORY"
+      - run: |      # the release may already exist, if it was published on the website
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes -R "$GITHUB_REPOSITORY"
+          gh release upload "$GITHUB_REF_NAME" out/VirtualSoundchecker-mac/*.dmg out/companion-module/*.tgz --clobber -R "$GITHUB_REPOSITORY"
         env: { GH_TOKEN: "${{ github.token }}" }

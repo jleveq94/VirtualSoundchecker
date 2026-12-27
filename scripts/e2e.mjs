@@ -1,5 +1,5 @@
 // Drives the built app the way Companion does, then kills it mid-recording to prove it comes back.
-//   node scripts/e2e.mjs "dist/Virtual Soundcheck.app"
+//   node scripts/e2e.mjs "dist/Virtual Soundchecker.app"
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'

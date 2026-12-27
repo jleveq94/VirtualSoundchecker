@@ -1,4 +1,4 @@
-// Virtual Soundcheck real-time core.
+// Virtual Soundchecker real-time core.
 //
 // Threading model
 //   audio thread   : vsc_capture_process / vsc_player_process. Never allocates, locks, or does I/O.

@@ -2,6 +2,8 @@ import AppKit
 import SoundcheckKit
 import SwiftUI
 
+enum TrackHeight: String, CaseIterable { case small = "Small", medium = "Medium", large = "Large", fit = "Fit to window" }
+
 /// The main window: track controls on the left, the timeline on the right.
 struct TracksView: View {
     /// A track is a channel of today's patch, a track of the open recording, or usually both.
@@ -12,20 +14,17 @@ struct TracksView: View {
         var saved: Int?
         var color: NSColor
     }
-    enum Height: String, CaseIterable { case small = "Small", medium = "Medium", large = "Large", fit = "Fit to window" }
 
     @EnvironmentObject var model: AppModel
     @ObservedObject var timeline: TimelineModel
-    @AppStorage("trackHeight") private var height = Height.medium
+    @AppStorage("trackHeight") private var height = TrackHeight.medium
     @AppStorage("showBridge") private var showBridge = true
     @AppStorage("showMarkers") private var showMarkers = true
     @AppStorage("waveBoost") private var boost = 1.0
-    @State private var showSessions = false
-    @State private var showExport = false
     @State private var renamingMarker: Marker?
     @State private var newName = ""
     let openSetup: () -> Void
-    private let headerWidth: CGFloat = 310
+    private let headerWidth: CGFloat = 280
 
     private var s: Snapshot { model.snapshot }
     private var markers: [Marker] { s.take?.markers ?? s.playback?.markers ?? [] }
@@ -34,23 +33,22 @@ struct TracksView: View {
     private var rows: [Row] {
         let saved: [PlaybackStatus.Track] = s.playback?.tracks ?? []
         var out: [Row] = model.config.channels.enumerated().map { i, c in
-            Row(id: c.id, name: c.name, config: i, saved: saved.first { $0.channelID == c.id }?.id, color: Theme.track(c.color, row: i))
+            Row(id: c.id, name: c.name, config: i, saved: saved.first { $0.channelID == c.id }?.id, color: Theme.track(c.color, name: c.name))
         }
         let known = Set(model.config.channels.map(\.id))
         for t in saved where !known.contains(t.channelID) {
-            out.append(Row(id: t.channelID, name: t.name, config: nil, saved: t.id, color: Theme.track(nil, row: out.count)))
+            out.append(Row(id: t.channelID, name: t.name, config: nil, saved: t.id, color: Theme.track(nil, name: t.name)))
         }
         return out
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            toolbar.padding(.horizontal, 12).frame(height: 42).background(Theme.panel)
             if rows.isEmpty { empty } else {
-                if showBridge { bridge }
+                if showBridge { bridge; Hairline() }
                 HStack(spacing: 0) {
                     tracks
-                    if showMarkers { MarkerPanel(markers: markers, live: s.take != nil).frame(width: 264) }
+                    if showMarkers { MarkerPanel(markers: markers, live: s.take != nil).frame(width: 240) }
                 }
             }
         }
@@ -70,82 +68,10 @@ struct TracksView: View {
 
     private var empty: some View {
         VStack(spacing: 14) {
-            Image(systemName: "slider.horizontal.3").font(.system(size: 44)).foregroundStyle(Theme.dim)
+            Mark().padding(.bottom, 8)
             Text("Choose your console and add its channels to begin").font(.title3)
             Button("Open Setup", action: openSetup).controlSize(.large).keyboardShortcut(.defaultAction)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: Toolbar
-
-    private var toolbar: some View {
-        HStack(spacing: 8) {
-            Button { showSessions = true } label: { Label(short(s.playback?.title ?? "Open Recording"), systemImage: "folder.fill").lineLimit(1) }
-                .buttonStyle(PanelButton()).disabled(model.isRecording)
-                .popover(isPresented: $showSessions, arrowEdge: .bottom) { SessionList { showSessions = false } }
-            OutputMenu()
-            if model.config.stereoMix { masterFader }
-            exportButton
-            Spacer(minLength: 4)
-            if !s.muted.isEmpty || !s.soloed.isEmpty {
-                Button("Clear M/S") { model.engine.clearSoloAndMute() }.buttonStyle(PanelButton(on: true, tint: Theme.amber)).help("Turns off every mute and solo")
-            }
-            Button(allArmed ? "Disarm All" : "Arm All") { let on = !allArmed; for i in model.config.channels.indices { model.config.channels[i].armed = on } }
-                .buttonStyle(PanelButton()).disabled(model.isRecording || model.config.channels.isEmpty)
-            viewControls
-        }
-    }
-    private var allArmed: Bool { model.config.channels.allSatisfy(\.armed) }
-
-    private var masterFader: some View {
-        HStack(spacing: 6) {
-            Slider(value: $model.config.mixLevel, in: Channel.silence...6).controlSize(.mini).frame(width: 70).accessibilityLabel("Stereo mix level")
-            Text(decibels(model.config.mixLevel)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.dim).frame(width: 48, alignment: .leading)
-                .onTapGesture(count: 2) { model.config.mixLevel = 0 }.help("Double-click for 0 dB")
-        }
-    }
-
-    @ViewBuilder private var exportButton: some View {
-        if let e = s.export {
-            HStack(spacing: 8) {
-                ProgressView(value: e.fraction).frame(width: 90)
-                Text("\(Int(e.fraction * 100))%").font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.dim)
-                Button("Cancel") { model.engine.cancelExport() }.buttonStyle(PanelButton())
-            }
-        } else {
-            Button { showExport = true } label: { Label("Export", systemImage: "square.and.arrow.up") }
-                .buttonStyle(PanelButton()).disabled(s.playback == nil)
-                .popover(isPresented: $showExport, arrowEdge: .bottom) { ExportPanel(hasLoop: loop != nil, songs: markers.count) { showExport = false } }
-        }
-    }
-
-    private func loopReadout(_ l: ClosedRange<Double>) -> some View {
-        HStack(spacing: 10) {
-            Readout(label: "In", value: clock(l.lowerBound), color: Theme.accent)
-            Readout(label: "Out", value: clock(l.upperBound), color: Theme.accent)
-            Readout(label: "Len", value: clock(l.upperBound - l.lowerBound), color: Theme.accent)
-        }
-    }
-
-    private var viewControls: some View {
-        HStack(spacing: 4) {
-            Menu {
-                Picker("Track height", selection: $height) { ForEach(Height.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.inline)
-                Picker("Waveform size", selection: $boost) {
-                    ForEach([1.0, 1.5, 2.0, 3.0], id: \.self) { (b: Double) in Text(verbatim: String(format: "%g×", b)).tag(b) }
-                }.pickerStyle(.inline)
-            } label: { Label("View", systemImage: "rectangle.split.1x2") }
-                .menuStyle(.borderlessButton).tint(Theme.text).font(.system(size: 12, weight: .medium)).fixedSize().padding(.horizontal, 6)
-            icon("chart.bar.fill", "Meter bridge", on: showBridge) { showBridge.toggle() }
-            icon("list.bullet", "Marker list", on: showMarkers) { showMarkers.toggle() }
-            icon("minus.magnifyingglass", "Zoom out (G)") { timeline.zoom(in: false) }
-            icon("plus.magnifyingglass", "Zoom in (H)") { timeline.zoom(in: true) }
-            icon("arrow.left.and.right", "Show the whole recording (E)") { timeline.fit() }
-        }
-    }
-    private func icon(_ name: String, _ help: String, on: Bool = false, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: name).foregroundStyle(on ? Theme.accent : Theme.text) }
-            .buttonStyle(PanelButton(width: 30)).help(help).accessibilityLabel(help).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     // MARK: Tracks
@@ -153,19 +79,33 @@ struct TracksView: View {
     private var bridge: some View {
         let playing: Bool = s.phase == .playing
         let items: [BridgeItem] = rows.compactMap { r in (playing ? r.saved : r.config).map { BridgeItem(index: $0, name: r.name, color: r.color) } }
-        return BridgeView(items: items, playback: playing).frame(height: 62).padding(.horizontal, 12).padding(.vertical, 6).background(Theme.back)
+        return BridgeView(items: items, playback: playing).frame(height: 74).padding(.horizontal, 10).padding(.vertical, 7).background(Theme.back)
     }
 
     private var tracks: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Group { if let l = loop { loopReadout(l) } else { Text(armedText).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim) } }
-                    .padding(.leading, 12).frame(width: headerWidth, alignment: .leading).frame(maxHeight: .infinity).background(Theme.panel)
+                corner.padding(.horizontal, 10).frame(width: headerWidth, alignment: .leading).frame(maxHeight: .infinity).background(Theme.panel)
                 RulerView(timeline: timeline, markers: markers, canMove: s.playback != nil, loop: loop, onLoop: { model.setLoop($0, $1) }, onSeek: { model.seek($0) },
                           onAdd: { model.addMarker(at: $0) }, onRename: { newName = $0.name; renamingMarker = $0 },
                           onDelete: { model.engine.deleteMarker($0.id) }, onMove: { model.engine.moveMarker($0.id, to: $1) })
             }.frame(height: 40)
+            Hairline()
             GeometryReader { g in lanes(rowHeight(g.size.height)) }
+        }
+    }
+    private var allArmed: Bool { model.config.channels.allSatisfy(\.armed) }
+    private var corner: some View {
+        HStack(spacing: 6) {
+            Text(armedText).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim).lineLimit(1)
+            Spacer(minLength: 0)
+            if !s.muted.isEmpty || !s.soloed.isEmpty {
+                Button("Clear S/M") { model.engine.clearSoloAndMute() }.buttonStyle(PanelButton(on: true, tint: Theme.amber)).help("Turns off every solo and mute")
+            }
+            if !model.config.recordEverything {
+                Button(allArmed ? "Disarm All" : "Arm All") { let on = !allArmed; for i in model.config.channels.indices { model.config.channels[i].armed = on } }
+                    .buttonStyle(PanelButton()).disabled(model.isRecording || model.config.channels.isEmpty)
+            }
         }
     }
     private var armedText: String {
@@ -209,6 +149,49 @@ struct TracksView: View {
     }
 }
 
+/// What to play, where it goes and how to take it away.
+struct TrackTools: View {
+    @EnvironmentObject var model: AppModel
+    @State private var showSessions = false
+    @State private var showExport = false
+    private var s: Snapshot { model.snapshot }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { showSessions = true } label: { Text(short(s.playback?.title ?? "Open Recording")) }
+                .buttonStyle(PanelButton()).disabled(model.isRecording).help("Open a recording")
+                .popover(isPresented: $showSessions, arrowEdge: .bottom) { SessionList { showSessions = false } }
+            OutputMenu()
+            if model.config.stereoMix { masterFader }
+            exportButton
+        }
+    }
+
+    private var masterFader: some View {
+        HStack(spacing: 6) {
+            Slider(value: $model.config.mixLevel, in: Channel.silence...6).controlSize(.mini).frame(width: 70).accessibilityLabel("Stereo mix level")
+            Text(decibels(model.config.mixLevel)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.dim).frame(width: 48, alignment: .leading)
+                .onTapGesture(count: 2) { model.config.mixLevel = 0 }.help("Double-click for 0 dB")
+        }
+    }
+
+    @ViewBuilder private var exportButton: some View {
+        if let e = s.export {
+            HStack(spacing: 8) {
+                ProgressView(value: e.fraction).frame(width: 80)
+                Text("\(Int(e.fraction * 100))%").font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.dim)
+                Button("Cancel") { model.engine.cancelExport() }.buttonStyle(PanelButton())
+            }
+        } else {
+            let p = s.playback
+            Button("Export") { showExport = true }.buttonStyle(PanelButton()).disabled(p == nil)
+                .popover(isPresented: $showExport, arrowEdge: .bottom) {
+                    ExportPanel(hasLoop: p.map { $0.loop && $0.loopEnd > $0.loopStart } ?? false, songs: p?.markers.count ?? 0) { showExport = false }
+                }
+        }
+    }
+}
+
 /// Keeps toolbars in place whatever things are called.
 func short(_ s: String) -> String { s.count > 20 ? String(s.prefix(19)) + "…" : s }
 func decibels(_ v: Double) -> String { v <= Channel.silence ? "Off" : String(format: "%+.1f dB", v) }
@@ -228,9 +211,10 @@ struct TrackHeader: View {
     private var playing: Bool { s.phase == .playing }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(channel?.input.map(String.init) ?? "–").font(.system(size: 11, weight: .bold).monospacedDigit())
-                .foregroundStyle(Color.black.opacity(0.75)).frame(width: 30).frame(maxHeight: .infinity).background(Color(nsColor: color))
+        HStack(spacing: 0) {
+            Rectangle().fill(Color(nsColor: color)).frame(width: 3)
+            Text(channel?.input.map(String.init) ?? "–").font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(Theme.dim).frame(width: 32).frame(maxHeight: .infinity).contentShape(Rectangle())
                 .help("Console input. Drag to reorder.").draggable(id.uuidString)
             VStack(alignment: .leading, spacing: height < 40 ? 3 : 5) {
                 HStack(spacing: 5) {
@@ -238,7 +222,7 @@ struct TrackHeader: View {
                     Spacer(minLength: 2)
                     buttons
                 }
-                MeterView(index: (playing ? saved : config) ?? -1, playback: playing).frame(height: height < 40 ? 4 : 6)
+                MeterView(index: (playing ? saved : config) ?? -1, playback: playing).frame(height: height < 40 ? 3 : 4)
                 if model.config.stereoMix, height >= 60, let c = channel { fader(c) }
             }
         }
@@ -273,7 +257,7 @@ struct TrackHeader: View {
         let armed: Bool = channel.map(model.config.records) ?? false
         let muted: Bool = s.muted.contains(id), soloed: Bool = s.soloed.contains(id)
         return HStack(spacing: 3) {
-            TrackButton(letter: "R", name: "Record \(name)", on: armed, color: Theme.red, height: height) {
+            TrackButton(letter: "R", name: "Record \(name)", on: armed, color: Theme.red, soft: !model.isRecording, height: height) {
                 if !model.isRecording, !model.config.recordEverything { model.edit(id) { $0.armed.toggle() } }
             }.disabled(config == nil).allowsHitTesting(!model.isRecording)
                 .help(model.config.recordEverything ? "“Record every channel” is on in Settings" : "Arm: include this track when recording")
@@ -316,12 +300,16 @@ struct TrackHeader: View {
 
 struct TrackButton: View {
     let letter: String, name: String, on: Bool, color: Color
+    /// Set but not in use yet: an armed track before the recording starts.
+    var soft = false
     var height: CGFloat = 48
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Text(letter).font(.system(size: 11, weight: .bold)).foregroundStyle(on ? Color.black.opacity(0.85) : Theme.dim)
-                .frame(width: 24, height: height < 40 ? 17 : 21).background(on ? color : Theme.raised, in: RoundedRectangle(cornerRadius: 4))
+            Text(letter).font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(!on ? Theme.dim : soft ? color : color == Theme.red ? Color.white : Color.black.opacity(0.85))
+                .frame(width: 24, height: height < 40 ? 17 : 20)
+                .background(on ? color.opacity(soft ? 0.2 : 1) : Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 3))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -335,7 +323,7 @@ struct OutputMenu: View {
     private var players: [AudioDevice] { model.snapshot.devices.filter { $0.outputs > 1 } }
 
     var body: some View {
-        PanelMenu(title: title, icon: model.config.stereoMix ? "headphones" : "arrow.triangle.branch", on: model.config.stereoMix, tint: Theme.amber) {
+        PanelMenu(title: title, on: model.config.stereoMix, tint: Theme.amber) {
             Button { model.config.stereoMix = false } label: { row("Each track to its console channel", on: !model.config.stereoMix) }
             Section("Stereo mix, for listening") {
                 ForEach(players) { d in
@@ -405,14 +393,14 @@ struct MarkerPanel: View {
                 Spacer()
                 if !markers.isEmpty { Text("\(markers.count)").font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.dim) }
             }.padding(.horizontal, 12).frame(height: 40)
-            Rectangle().fill(Theme.line).frame(height: 1)
+            Hairline()
             if markers.isEmpty {
                 Text("Press M at the start of each song to jump back to it later.").font(.system(size: 12)).foregroundStyle(Theme.dim)
                     .multilineTextAlignment(.center).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
-                ScrollView { LazyVStack(spacing: 1) { ForEach(Array(markers.enumerated()), id: \.element.id) { i, m in MarkerRow(number: i + 1, marker: m, live: live) } } }
+                ScrollView { LazyVStack(spacing: 0) { ForEach(Array(markers.enumerated()), id: \.element.id) { i, m in MarkerRow(number: i + 1, marker: m, live: live) } } }
             }
-        }.background(Theme.panel).overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1) }
+        }.background(Theme.panel).overlay(alignment: .leading) { Hairline(vertical: true) }
     }
 }
 
@@ -423,12 +411,13 @@ struct MarkerRow: View {
     @State private var note = ""
     @FocusState private var field: Field?
     private enum Field { case name, note }
+    private var tone: Color { Color(nsColor: Theme.marker(marker.color)) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
             Button { model.seek(marker.seconds) } label: {
-                Text("\(number)").font(.system(size: 11, weight: .bold).monospacedDigit()).foregroundStyle(Color.black.opacity(0.8))
-                    .frame(width: 24, height: 20).background(Color(nsColor: Theme.marker(marker.color)), in: RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle())
+                Text("\(number)").font(.system(size: 11, weight: .bold).monospacedDigit()).foregroundStyle(tone)
+                    .frame(width: 24, height: 19).background(tone.opacity(0.18), in: RoundedRectangle(cornerRadius: 3)).contentShape(Rectangle())
             }.buttonStyle(.plain).allowsHitTesting(!live).help(number < 10 ? "Go to this marker (\(number))" : "Go to this marker").accessibilityLabel("Go to \(marker.name)")
             VStack(alignment: .leading, spacing: 3) {
                 TextField("Name", text: $name).font(.system(size: 12, weight: .semibold)).focused($field, equals: .name).onSubmit { field = nil }
@@ -436,7 +425,7 @@ struct MarkerRow: View {
             }.textFieldStyle(.plain)
             Text(clock(marker.seconds)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.dim).padding(.top, 2)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8).background(Theme.lane)
+        .padding(.horizontal, 12).padding(.vertical, 8).overlay(alignment: .bottom) { Rectangle().fill(Theme.line.opacity(0.6)).frame(height: 1) }
         .onAppear { name = marker.name; note = marker.note }
         .onChange(of: marker) { m in if field != .name { name = m.name }; if field != .note { note = m.note } }
         .onChange(of: field) { _ in save() }
@@ -467,7 +456,7 @@ struct SessionList: View {
 
     private func row(_ s: SavedSession) -> some View {
         let on: Bool = model.snapshot.playback?.folder.path == s.folder.path
-        let fill: Color = on ? Theme.accent.opacity(0.35) : Theme.raised
+        let fill: Color = Color.white.opacity(on ? 0.16 : 0.05)
         return Button { model.load(s); close() } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
@@ -478,7 +467,7 @@ struct SessionList: View {
                 Text(caption(s)).font(.caption).foregroundStyle(.secondary)
             }
             .padding(9).frame(maxWidth: .infinity, alignment: .leading)
-            .background(fill, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+            .background(fill, in: RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([s.folder]) } }

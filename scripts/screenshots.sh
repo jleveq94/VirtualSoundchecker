@@ -15,7 +15,7 @@ json.dump({"primaryFolder": sys.argv[1] + "/rec", "remotePort": 18766,
   "schedule": [{"id": u(), "name": "Sunday 9:00", "enabled": True, "weekdays": [1], "startMinute": 530, "stopMinute": 630},
                {"id": u(), "name": "Midweek", "enabled": False, "weekdays": [4], "startMinute": 1130, "stopMinute": 1230}]}, open(sys.argv[1] + "/settings.json", "w"))
 P
-    open -n --env VSC_DEMO=1 --env VSC_SUPPORT_DIR="$dir" --env VSC_TAB="$(sed -E 's/Recording|Mix/Tracks/' <<<"$tab")" "dist/Virtual Soundcheck.app"
+    open -n --env VSC_DEMO=1 --env VSC_SUPPORT_DIR="$dir" --env VSC_TAB="$(sed -E 's/Recording|Mix/Tracks/' <<<"$tab")" "dist/Virtual Soundchecker.app"
     sleep 5
     say() { printf '%s\n' "$1" | nc -w 1 127.0.0.1 18766 >/dev/null; }
     if [[ $tab == Recording ]]; then say '{"cmd":"record","title":"Sunday 9:00"}'; sleep 8; say '{"cmd":"marker","name":"Welcome"}'; sleep 6; fi

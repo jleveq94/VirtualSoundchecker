@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds dist/Virtual Soundcheck.app for Apple silicon and Intel.
+# Builds dist/Virtual Soundchecker.app for Apple silicon and Intel.
 #   SIGN_IDENTITY="Developer ID Application: ..."  sign for distribution (default: ad hoc)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,7 +9,7 @@ for arch in arm64 x86_64; do
     swift build -c release --product VirtualSoundcheck --triple "$arch-apple-macosx13.0" --scratch-path ".build/$arch"
     bins+=("$(swift build -c release --triple "$arch-apple-macosx13.0" --scratch-path ".build/$arch" --show-bin-path)/VirtualSoundcheck")
 done
-app="dist/Virtual Soundcheck.app"
+app="dist/Virtual Soundchecker.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create "${bins[@]}" -output "$app/Contents/MacOS/VirtualSoundcheck"
@@ -23,9 +23,9 @@ opts=(--force --options runtime --entitlements scripts/entitlements.plist --sign
 codesign "${opts[@]}" "$app"
 codesign --verify --strict "$app"
 lipo -archs "$app/Contents/MacOS/VirtualSoundcheck"
-rm -f dist/VirtualSoundcheck.zip dist/VirtualSoundcheck.dmg
-ditto -c -k --keepParent "$app" dist/VirtualSoundcheck.zip
+rm -f dist/VirtualSoundchecker.zip dist/VirtualSoundchecker.dmg
+ditto -c -k --keepParent "$app" dist/VirtualSoundchecker.zip
 stage=$(mktemp -d); cp -R "$app" "$stage/"; ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname "Virtual Soundcheck" -srcfolder "$stage" -format UDZO dist/VirtualSoundcheck.dmg
+hdiutil create -quiet -volname "Virtual Soundchecker" -srcfolder "$stage" -format UDZO dist/VirtualSoundchecker.dmg
 rm -rf "$stage"
 echo "Built $app"

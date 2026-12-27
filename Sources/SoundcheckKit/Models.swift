@@ -87,7 +87,10 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var mixLevel = 0.0
 
     public static var defaultFolder: String {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music/Virtual Soundcheck").path
+        let music = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music")
+        // The app's first name. Recordings already there stay together with new ones.
+        let old = music.appendingPathComponent("Virtual Soundcheck").path
+        return FileManager.default.fileExists(atPath: old) ? old : music.appendingPathComponent("Virtual Soundchecker").path
     }
 
     public init() {}

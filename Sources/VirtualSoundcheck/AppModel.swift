@@ -239,7 +239,7 @@ enum Notifier {
     static func send(_ text: String) {
         guard available else { return }
         let c = UNMutableNotificationContent()
-        c.title = "Virtual Soundcheck"; c.body = text; c.sound = .default
+        c.title = "Virtual Soundchecker"; c.body = text; c.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
     }
 }
@@ -251,7 +251,7 @@ enum SystemChecks {
         case .authorized: break
         case .notDetermined: out.append(Check(id: "mic", level: .problem, title: "Allow microphone access", detail: "macOS needs your permission before any audio input works."))
         default: out.append(Check(id: "mic", level: .problem, title: "Microphone access is off",
-                                  detail: "macOS is sending silence. Turn on Virtual Soundcheck in System Settings, Privacy & Security, Microphone."))
+                                  detail: "macOS is sending silence. Turn on Virtual Soundchecker in System Settings, Privacy & Security, Microphone."))
         }
         if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
            let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?, type == kIOPMBatteryPowerKey {

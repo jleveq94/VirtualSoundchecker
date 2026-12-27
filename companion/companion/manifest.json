@@ -3,7 +3,7 @@
 	"id": "virtual-soundcheck",
 	"name": "virtual-soundcheck",
 	"shortname": "vsoundcheck",
-	"description": "Control the Virtual Soundcheck multitrack recorder",
+	"description": "Control the Virtual Soundchecker multitrack recorder",
 	"version": "1.0.0",
 	"license": "MIT",
 	"repository": "git+https://github.com/jleveq94/VirtualSoundchecker.git",
@@ -16,7 +16,7 @@
 		"apiVersion": "0.0.0",
 		"entrypoint": "../src/main.js"
 	},
-	"manufacturer": "Virtual Soundcheck",
-	"products": ["Virtual Soundcheck"],
+	"manufacturer": "Virtual Soundchecker",
+	"products": ["Virtual Soundchecker"],
 	"keywords": ["recording", "multitrack", "soundcheck", "audio"]
 }

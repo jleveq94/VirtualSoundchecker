@@ -6,7 +6,7 @@ struct SoundcheckApp: App {
     @StateObject private var model = AppModel.shared
 
     var body: some Scene {
-        Window("Virtual Soundcheck", id: "main") {
+        Window("Virtual Soundchecker", id: "main") {
             RootView().environmentObject(model)
                 .frame(minWidth: 1000, minHeight: 620)
                 .preferredColorScheme(.dark)

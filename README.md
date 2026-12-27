@@ -1,8 +1,8 @@
-# Virtual Soundcheck
+# Virtual Soundchecker
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/logo/logo-for-dark.png">
-  <img src="docs/logo/logo-for-light.png" width="420" alt="Virtual Soundcheck logo">
+  <img src="docs/logo/logo-for-light.png" width="420" alt="Virtual Soundchecker logo">
 </picture>
 
 A Mac app that records every channel of your console during a service, then plays it back through the same channels so you can soundcheck without the band. Runs on Apple silicon and Intel Macs, macOS 13 or later.
@@ -92,13 +92,13 @@ Each recording is a folder of mono WAV files named by channel, which any DAW ope
 
 ## Bitfocus Companion
 
-The module is in [`companion/`](companion). In Companion 4, open **Modules**, choose **Import module package** and select the `.tgz` file from the build. Then add a **Virtual Soundcheck** connection. It has ready-made buttons for record, markers, extending a service, playback, channel signal and status.
+The module is in [`companion/`](companion). In Companion 4, open **Modules**, choose **Import module package** and select the `.tgz` file from the build. Then add a **Virtual Soundchecker** connection. It has ready-made buttons for record, markers, extending a service, playback, channel signal and status.
 
 If Companion runs on another computer, turn on **Allow other computers on the network** in the app and set a passcode. The passcode and commands are not encrypted, so use a trusted network. Anything else that can open a TCP connection can use the same [protocol](docs/REMOTE_PROTOCOL.md).
 
 ## Install a build
 
-Each push builds the app on GitHub: open **Actions**, choose the latest run, and download **VirtualSoundcheck-mac** and **companion-module**. Pushing a tag such as `v1.0.0` publishes both as a release.
+Each push builds the app on GitHub: open **Actions**, choose the latest run, and download **VirtualSoundchecker-mac** and **companion-module**. Pushing a tag such as `v1.0.0` publishes both as a release.
 
 These builds are not notarized by Apple. The first time, macOS blocks the app: open **System Settings, Privacy & Security** and choose **Open Anyway**. macOS may also ask for microphone access again after each update. A paid Apple Developer ID removes both; pass it to the build script as `SIGN_IDENTITY` and notarize the result.
 
@@ -108,10 +108,10 @@ These builds are not notarized by Apple. The first time, macOS blocks the app: o
 ./scripts/build-app.sh
 ```
 
-builds `dist/Virtual Soundcheck.app`. It needs Xcode 15 or later. To try the app without hardware, run it with `VSC_DEMO=1`, which adds a 32-channel simulated console:
+builds `dist/Virtual Soundchecker.app`. It needs Xcode 15 or later. To try the app without hardware, run it with `VSC_DEMO=1`, which adds a 32-channel simulated console:
 
 ```bash
-open -n --env VSC_DEMO=1 "dist/Virtual Soundcheck.app"
+open -n --env VSC_DEMO=1 "dist/Virtual Soundchecker.app"
 ```
 
 | Part | Contents |

@@ -1,6 +1,6 @@
-## Virtual Soundcheck
+## Virtual Soundchecker
 
-Controls the Virtual Soundcheck recorder for Mac.
+Controls the Virtual Soundchecker recorder for Mac.
 
 **Setup**
 

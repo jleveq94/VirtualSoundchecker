@@ -1,7 +1,7 @@
 {
 	"name": "virtual-soundcheck",
 	"version": "1.0.0",
-	"description": "Bitfocus Companion module for Virtual Soundcheck",
+	"description": "Bitfocus Companion module for Virtual Soundchecker",
 	"main": "src/main.js",
 	"type": "module",
 	"license": "MIT",

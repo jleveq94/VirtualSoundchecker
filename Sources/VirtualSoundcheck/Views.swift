@@ -343,7 +343,7 @@ struct ChannelsView: View {
 
     private var toolbar: some View {
         HStack(spacing: 14) {
-            devicePicker.frame(maxWidth: 440, alignment: .leading)
+            devicePicker
             if model.snapshot.deviceConnected { Text(kHz(model.snapshot.sampleRate)).foregroundStyle(.secondary) }
             Spacer()
             Button("Clear Clips") { model.engine.resetClips() }.buttonStyle(PanelButton())

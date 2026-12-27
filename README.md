@@ -102,6 +102,8 @@ Each push builds the app on GitHub: open **Actions**, choose the latest run, and
 
 These builds are not notarized by Apple. The first time, macOS blocks the app: open **System Settings, Privacy & Security** and choose **Open Anyway**. macOS may also ask for microphone access again after each update. A paid Apple Developer ID removes both; pass it to the build script as `SIGN_IDENTITY` and notarize the result.
 
+The app was first called Virtual Soundcheck. When you move to a build with the new name, quit the old app and delete it from Applications so only one opens at login. Your settings, recordings and Companion buttons carry over.
+
 ## Develop
 
 ```bash

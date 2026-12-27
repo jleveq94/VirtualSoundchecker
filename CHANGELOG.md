@@ -2,8 +2,10 @@
 
 Release titles and notes on GitHub are made from this file. The newest changes go under **Next**, with a short title after the colon.
 
-## Next: Easier downloads
+## Next: Buffer size and Companion branding
 
+- Choose the audio buffer size in Settings, from 64 to 4096 samples. Larger is more stable, smaller responds faster.
+- The Companion module has the new logo: two logo buttons, one of which shows what the app is doing, and matching colours.
 - The app and Companion module files now carry the version in their names.
 
 ## 1.0.0: First release

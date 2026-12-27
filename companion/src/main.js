@@ -4,7 +4,7 @@ import { OFFLINE, variableDefinitions, variableValues, wantsRecording } from './
 import { presets } from './presets.js'
 
 const WHITE = combineRgb(255, 255, 255)
-const RED = combineRgb(200, 0, 0)
+const RED = combineRgb(205, 45, 28)
 const AMBER = combineRgb(200, 110, 0)
 const GREEN = combineRgb(0, 130, 50)
 
@@ -43,6 +43,7 @@ class VirtualSoundcheck extends InstanceBase {
 
 	getConfigFields() {
 		return [
+			{ type: 'static-text', id: 'about', label: 'Virtual Soundchecker', width: 12, value: 'Turn on "Allow remote control" in the app, under Settings, then enter the address of the Mac it runs on.' },
 			{ type: 'textinput', id: 'host', label: 'Mac address', width: 6, default: '127.0.0.1' },
 			{ type: 'textinput', id: 'port', label: 'Port', width: 3, default: '8765', regex: Regex.PORT },
 			{ type: 'textinput', id: 'passcode', label: 'Passcode (if set in the app)', width: 6, default: '' },

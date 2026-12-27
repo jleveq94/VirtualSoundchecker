@@ -125,6 +125,10 @@ struct SettingsView: View {
                 Text("Follow the console").tag(Double?.none)
                 ForEach(rates, id: \.self) { (r: Double) in Text(kHz(r)).tag(Double?.some(r)) }
             }
+            Picker("Buffer size", selection: $model.config.bufferFrames) {
+                ForEach(AppConfig.bufferChoices, id: \.self) { (n: Int) in Text(verbatim: bufferLabel(n)).tag(n) }
+            }
+            Text(bufferNote).font(.callout).foregroundStyle(.secondary)
             Picker("File format", selection: $model.config.bitDepth) {
                 Text("24-bit WAV").tag(24)
                 Text("32-bit float WAV").tag(32)
@@ -135,6 +139,16 @@ struct SettingsView: View {
                 if let u = model.config.playbackDeviceUID, !players.contains(where: { $0.uid == u }) { Text("Not connected").tag(String?.some(u)) }
             }
         }
+    }
+
+    private func bufferLabel(_ n: Int) -> String {
+        let rate: Double = model.snapshot.sampleRate > 0 ? model.snapshot.sampleRate : model.config.sampleRate ?? 48000
+        return "\(n) samples (\(String(format: "%.1f", Double(n) / rate * 1000)) ms)" + (n == AppConfig.defaultBuffer ? ", recommended" : "")
+    }
+    private var bufferNote: String {
+        let want: Int = model.config.bufferFrames
+        if let now = model.snapshot.bufferFrames, now != want { return "This device does not offer \(want) samples. It is using \(now)." }
+        return "Larger is more stable, with more delay. Smaller responds faster, but uses more CPU and can cause drop-outs. Recording quality is the same."
     }
 
     private var remote: some View {

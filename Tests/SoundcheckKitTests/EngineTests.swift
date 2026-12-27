@@ -339,6 +339,26 @@ final class EngineTests: XCTestCase {
         s.wait(); return b.value
     }
 
+    func testBufferSizeCanChange() throws {
+        boot(); until("ready") { $0.deviceConnected && $0.bufferFrames == 1024 }
+        for size in [64, 4096] {
+            config.bufferFrames = size; engine.update(config: config)
+            until("\(size)") { $0.deviceConnected && $0.bufferFrames == size }
+            XCTAssertNil(call { engine.startRecording(title: "Buffer \(size)", $0) })
+            until("recording") { $0.phase == .recording }
+            // A change during a recording must not disturb it.
+            config.bufferFrames = 512; engine.update(config: config)
+            usleep(1_500_000)
+            XCTAssertEqual(snap.bufferFrames, size); XCTAssertEqual(snap.take?.gaps, 0)
+            XCTAssertNil(call { engine.stopRecording($0) })
+            until("saved") { $0.phase == .idle || $0.phase == .paused }
+        }
+        let saved = sessions("main")
+        XCTAssertEqual(saved.count, 2)
+        for s in saved { assertAudio(s, minSeconds: 1); XCTAssertEqual(s.info.droppedFrames, 0) }
+        XCTAssertEqual(try JSON.decoder.decode(AppConfig.self, from: Data(#"{"bufferFrames": 7}"#.utf8)).bufferFrames, 1024)
+    }
+
     func testOlderSettingsStillLoad() throws {
         let old = #"{"channels":[{"id":"\#(UUID().uuidString)","name":"Kick","input":1,"output":2,"armed":false}],"schedule":[]}"#
         let c = try JSON.decoder.decode(AppConfig.self, from: Data(old.utf8))

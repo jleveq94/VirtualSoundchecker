@@ -6,6 +6,26 @@ import XCTest
 /// Real CoreAudio, end to end: plays known samples into a loopback driver (BlackHole) and records
 /// them back. Runs only when VSC_LOOPBACK names the device.
 final class LoopbackTests: XCTestCase {
+    func testBufferSizeReachesTheDevice() throws {
+        guard let want = ProcessInfo.processInfo.environment["VSC_LOOPBACK"] else { throw XCTSkip("VSC_LOOPBACK not set") }
+        let backend = CoreAudioBackend {}
+        let dev = try XCTUnwrap(backend.devices().first { $0.name.contains(want) })
+        let cap = vsc_capture_create()!
+        for size in AppConfig.bufferChoices {
+            backend.bufferFrames = size
+            _ = try backend.startInput(uid: dev.uid, sampleRate: 48000, capture: cap)
+            let before = vsc_capture_callback_count(cap)
+            usleep(500_000)
+            let calls = vsc_capture_callback_count(cap) - before
+            print("buffer \(size): device uses \(backend.inputBuffer() ?? 0), \(calls) callbacks in half a second")
+            XCTAssertEqual(backend.inputBuffer(), size)
+            XCTAssertGreaterThan(calls, 0)
+            backend.stopInput()
+            XCTAssertNil(backend.inputBuffer())
+        }
+        vsc_capture_destroy(cap)
+    }
+
     /// Follows the played samples through a recording. Returns how many silent frames interrupt them, and how many of
     /// those stand in for played audio rather than delay it. Nil if anything else differs. Played samples are never 0.
     private func silences(in got: [Int32], from start: Int, played: Range<Int>, _ value: (Int) -> Int32) -> (silent: Int, lost: Int)? {
@@ -31,7 +51,7 @@ final class LoopbackTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         /// Returns true when nothing at all was missing.
-        func run(_ attempt: Int) throws -> Bool {
+        func run(_ attempt: Int, freeze: Bool = false) throws -> Bool {
             let tracks = min(dev.inputs, 16), rate = 48000
 
             func recorder(_ prefix: String) -> (OpaquePointer, [String]) {
@@ -72,6 +92,12 @@ final class LoopbackTests: XCTestCase {
             usleep(300_000)
             try backend.startOutput(uid: dev.uid, sampleRate: Double(rate), player: player)
             vsc_player_set_playing(player, true)
+            if freeze {     // the whole process stops for 150 ms, as on a Mac that is badly overloaded
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                p.arguments = ["-c", "sleep 1; kill -STOP \(getpid()); sleep 0.15; kill -CONT \(getpid())"]
+                try p.run()
+            }
             usleep(4_000_000)
             var ps = vsc_player_status(); vsc_player_get_status(player, &ps)
             XCTAssertTrue(ps.finished); XCTAssertEqual(ps.underruns, 0)
@@ -83,6 +109,7 @@ final class LoopbackTests: XCTestCase {
                 let d = try Data(contentsOf: URL(fileURLWithPath: p)).dropFirst(80)
                 return d.withUnsafeBytes { b in (0..<(b.count / 3)).map { Int32(bitPattern: UInt32(b[$0*3]) << 8 | UInt32(b[$0*3+1]) << 16 | UInt32(b[$0*3+2]) << 24) >> 8 } }
             }
+            if freeze { XCTAssertGreaterThan(st.gap_frames, 0, "the freeze was not noticed") }
             var offset: Int?
             for t in 0..<tracks {
                 let got = try load(dstPaths[t])
@@ -103,6 +130,7 @@ final class LoopbackTests: XCTestCase {
             print("loopback verified on \(tracks) channels of \(dev.name), skipped by the driver: \(st.gap_frames) frames")
             return st.gap_count == 0
         }
+        _ = try run(0, freeze: true)
         for attempt in 1...3 where try run(attempt) { return }
         XCTFail("the driver skipped audio in every attempt")
     }

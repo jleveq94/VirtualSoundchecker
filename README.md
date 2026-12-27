@@ -21,7 +21,7 @@ The button at the top right says **All good** or lists what needs attention. Che
 
 1. Start Dante Virtual Soundcard before opening Setup, and choose enough channels in it. It appears in the device list like any other interface.
 2. In Dante Controller, route the console's channels to this Mac. Route this Mac's channels back to the console's Dante inputs for soundcheck.
-3. Set the sample rate in Dante Controller, the same as the console. Leave the app's **Sample rate** on **Follow the console**.
+3. Set the sample rate in Dante Controller, the same as the console. Leave the app's **Sample rate** on **Follow the console**. If you change the app's **Buffer size**, 1024 is a good choice for Dante and USB.
 4. Use a wired network connection, not Wi-Fi.
 
 Dante Virtual Soundcard connects even when nothing is routed to it. The app warns you with **No audio arriving** if every channel is completely silent for 10 seconds.

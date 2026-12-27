@@ -65,6 +65,10 @@ public struct AppConfig: Codable, Equatable, Sendable {
     /// nil follows whatever rate the console is clocked at.
     public var sampleRate: Double?
     public var bitDepth = 24
+    /// Samples the device hands over at a time. Larger rides out a busy Mac, smaller responds sooner. Recordings are the same either way.
+    public var bufferFrames = AppConfig.defaultBuffer
+    public static let defaultBuffer = 1024
+    public static let bufferChoices = [64, 128, 256, 512, 1024, 2048, 4096]
     public var channels: [Channel] = []
     public var primaryFolder = AppConfig.defaultFolder
     public var backupFolder: String?
@@ -104,6 +108,8 @@ public struct AppConfig: Codable, Equatable, Sendable {
         playbackDeviceUID = try c.decodeIfPresent(String.self, forKey: .playbackDeviceUID)
         sampleRate = try c.decodeIfPresent(Double.self, forKey: .sampleRate)
         bitDepth = try get(.bitDepth, 24)
+        let buffer = try get(.bufferFrames, Self.defaultBuffer)
+        bufferFrames = Self.bufferChoices.contains(buffer) ? buffer : Self.defaultBuffer
         channels = try get(.channels, [])
         primaryFolder = try get(.primaryFolder, AppConfig.defaultFolder)
         backupFolder = try c.decodeIfPresent(String.self, forKey: .backupFolder)

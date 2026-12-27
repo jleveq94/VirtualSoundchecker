@@ -1,3 +1,5 @@
+![Virtual Soundchecker](logo.png)
+
 ## Virtual Soundchecker
 
 Controls the Virtual Soundchecker recorder for Mac.
@@ -10,7 +12,7 @@ Controls the Virtual Soundchecker recorder for Mac.
 
 **Buttons**
 
-Drag buttons from the Presets tab. The Record button starts on a press but only stops when held for one second (and never in the first five seconds), so a stray tap cannot end a recording.
+Drag buttons from the Presets tab. The **Virtual Soundchecker** group has two logo buttons: a plain one, and one that shows what the app is doing and turns red while recording. The Record button starts on a press but only stops when held for one second (and never in the first five seconds), so a stray tap cannot end a recording.
 
 The Status button turns red when a recording should be running but no audio is being saved. Keep it where someone will see it.
 

@@ -12,8 +12,7 @@ public final class CoreAudioBackend: AudioBackend, @unchecked Sendable {
     private var output: Running?
     private let listenerQueue = DispatchQueue(label: "vsc.hal.listener")
     private let onChange: @Sendable () -> Void
-    /// Large enough to ride out scheduling hiccups. Latency is irrelevant here.
-    private let bufferFrames: UInt32 = 1024
+    public var bufferFrames = AppConfig.defaultBuffer
 
     public init(onChange: @escaping @Sendable () -> Void) {
         self.onChange = onChange
@@ -103,7 +102,7 @@ public final class CoreAudioBackend: AudioBackend, @unchecked Sendable {
     }
 
     private func setBufferSize(_ id: AudioObjectID) {
-        var frames = bufferFrames
+        var frames = UInt32(bufferFrames)
         if let r = Self.get(id, Self.address(kAudioDevicePropertyBufferFrameSizeRange), AudioValueRange()) {
             frames = UInt32(min(max(Double(frames), r.mMinimum), r.mMaximum))
         }
@@ -147,6 +146,10 @@ public final class CoreAudioBackend: AudioBackend, @unchecked Sendable {
     public func inputRate() -> Double? {
         guard let r = input, let alive = Self.get(r.device, Self.address(kAudioDevicePropertyDeviceIsAlive), UInt32(0)), alive != 0 else { return nil }
         return Self.rate(r.device)
+    }
+
+    public func inputBuffer() -> Int? {
+        input.flatMap { Self.get($0.device, Self.address(kAudioDevicePropertyBufferFrameSize), UInt32(0)) }.map(Int.init)
     }
 
     public func startOutput(uid: String, sampleRate: Double, player: OpaquePointer) throws {

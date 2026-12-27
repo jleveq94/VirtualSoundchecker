@@ -14,6 +14,10 @@ public struct AudioDevice: Identifiable, Equatable, Sendable {
 
 /// Everything the engine needs from audio hardware. All calls arrive on the engine queue.
 public protocol AudioBackend: AnyObject {
+    /// The buffer size to ask for the next time input or output starts.
+    var bufferFrames: Int { get set }
+    /// The buffer size the running input device settled on, which can differ from what was asked.
+    func inputBuffer() -> Int?
     func devices() -> [AudioDevice]
     /// Starts delivering input to `capture`. Returns the rate the device actually runs at.
     func startInput(uid: String, sampleRate: Double?, capture: OpaquePointer) throws -> Double
@@ -37,11 +41,15 @@ public final class SimulatedBackend: AudioBackend, @unchecked Sendable {
     private var input: Runner?
     private var output: Runner?
 
+    public var bufferFrames = AppConfig.defaultBuffer
+    private var inputFrames = 0
+    public func inputBuffer() -> Int? { input == nil ? nil : inputFrames }
+
     private final class Runner: @unchecked Sendable {
         private let done = DispatchSemaphore(value: 0)
         private let lock = NSLock()
         private var stopped = false
-        init(rate: Double, body: @escaping (_ frame: UInt64, _ ns: UInt64) -> Void) {
+        init(rate: Double, frames: Int, body: @escaping (_ frame: UInt64, _ ns: UInt64) -> Void) {
             let t = Thread { [self] in
                 let start = vsc_now_ns()
                 var frame: UInt64 = 0
@@ -50,7 +58,7 @@ public final class SimulatedBackend: AudioBackend, @unchecked Sendable {
                     let now = vsc_now_ns()
                     if due > now { usleep(UInt32((due - now) / 1000)) }
                     body(frame, due)
-                    frame += 512
+                    frame += UInt64(frames)
                 }
                 done.signal()
             }
@@ -85,21 +93,22 @@ public final class SimulatedBackend: AudioBackend, @unchecked Sendable {
         guard uid == Self.uid, locked({ present }) else { throw EngineError("The audio device is not connected.") }
         let rate = locked { self.rate }
         vsc_capture_mark_restart(capture, rate)
-        let n = channels
-        let buffer = UnsafeMutablePointer<Float>.allocate(capacity: 512 * n)
+        let n = channels, size = bufferFrames
+        let buffer = UnsafeMutablePointer<Float>.allocate(capacity: size * n)
         let views = (0..<n).map { vsc_in_view(data: UnsafePointer(buffer + $0), stride: UInt32(n)) }
-        input = Runner(rate: rate) { [weak self] frame, ns in
+        inputFrames = size
+        input = Runner(rate: rate, frames: size) { [weak self] frame, ns in
             guard let self, self.locked({ self.present && !self.frozen }) else { return }
             let quiet = self.locked { self.silent }
             for c in 0..<n {
                 let step = 2 * Float.pi * (110 + 20 * Float(c)) / Float(rate)
                 let swell = 0.5 + 0.5 * sinf(Float(Double(frame) / rate) * (0.7 + 0.13 * Float(c)) + Float(c))
                 let level = quiet ? 0 : 0.6 * swell * swell
-                for i in 0..<512 {
+                for i in 0..<size {
                     buffer[i * n + c] = level * sinf(step * Float((frame + UInt64(i)) % UInt64(rate)))
                 }
             }
-            vsc_capture_process(capture, views, UInt32(n), 512, ns, Double(frame), true)
+            vsc_capture_process(capture, views, UInt32(n), UInt32(size), ns, Double(frame), true)
         }
         return rate
     }
@@ -111,13 +120,13 @@ public final class SimulatedBackend: AudioBackend, @unchecked Sendable {
         stopOutput()
         guard uid == Self.uid, locked({ present }) else { throw EngineError("The audio device is not connected.") }
         guard locked({ rate }) == sampleRate else { throw EngineError("The device cannot run at \(Int(sampleRate)) Hz.") }
-        let n = channels
-        let buffer = UnsafeMutablePointer<Float>.allocate(capacity: 512 * n)
+        let n = channels, size = bufferFrames
+        let buffer = UnsafeMutablePointer<Float>.allocate(capacity: size * n)
         let views = (0..<n).map { vsc_out_view(data: buffer + $0, stride: UInt32(n)) }
-        output = Runner(rate: sampleRate) { [weak self] _, _ in
+        output = Runner(rate: sampleRate, frames: size) { [weak self] _, _ in
             guard let self, self.locked({ self.present }) else { return }
-            buffer.update(repeating: 0, count: 512 * n)
-            vsc_player_process(player, views, UInt32(n), 512)
+            buffer.update(repeating: 0, count: size * n)
+            vsc_player_process(player, views, UInt32(n), UInt32(size))
         }
     }
 

@@ -78,6 +78,8 @@ public struct Snapshot: Equatable, Sendable {
     public var deviceConnected = false
     public var deviceName = ""
     public var sampleRate: Double = 0
+    /// Samples per buffer the device is really using.
+    public var bufferFrames: Int?
     public var take: TakeStatus?
     public var playback: PlaybackStatus?
     /// Mute and solo shape playback only. Recording always captures every armed track.
@@ -247,6 +249,7 @@ public final class Engine: @unchecked Sendable {
     private var recent: [(at: Double, peaks: [Float])] = []
     private var history: HistoryKey?
     private var audioLoad = 0
+    private var inputBuffer: Int?
     private var exportJob: ExportJob?
     private let exportQueue = DispatchQueue(label: "vsc.export", qos: .utility)
     private var waveformVersion = 0
@@ -278,6 +281,7 @@ public final class Engine: @unchecked Sendable {
                 calendar: Calendar = .current, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.config = config
         self.backend = backend
+        backend.bufferFrames = config.bufferFrames
         self.support = supportDirectory
         self.fallbackFolder = fallbackFolder
         self.clock = clock
@@ -350,6 +354,11 @@ public final class Engine: @unchecked Sendable {
             if new.channels.map(\.input) != old.channels.map(\.input) { applyMeters() }
             if new.primaryFolder != old.primaryFolder || new.backupFolder != old.backupFolder { freeAt = -100; retryAt = [:] }
             if new.deviceUID != old.deviceUID || new.sampleRate != old.sampleRate, request == nil { stopInput(); inputRetryAt = 0 }
+            if new.bufferFrames != old.bufferFrames {
+                backend.bufferFrames = new.bufferFrames
+                // Never touch a running recording: it picks the new size up when the device next starts.
+                if request == nil { pausePlayback(); stopInput(); inputRetryAt = 0 }
+            }
             // Changing where playback goes stops it first: never move live audio to new outputs.
             if new.stereoMix != old.stereoMix || new.mixDeviceUID != old.mixDeviceUID || new.mixOutput != old.mixOutput
                 || new.playbackDeviceUID != old.playbackDeviceUID { pausePlayback() }
@@ -730,6 +739,7 @@ public final class Engine: @unchecked Sendable {
             let rate = try backend.startInput(uid: want, sampleRate: request?.rate ?? config.sampleRate, capture: capture)
             inputUID = want
             inputRate = rate
+            inputBuffer = backend.inputBuffer()
             inputError = nil
             callbackAt = t
             if let r = request?.rate, r != rate { rollOver(to: rate) }
@@ -1288,6 +1298,7 @@ public final class Engine: @unchecked Sendable {
         s.deviceConnected = audioFlowing
         s.deviceName = devices.first { $0.uid == config.deviceUID }?.name ?? config.deviceName ?? ""
         s.sampleRate = inputRate ?? 0
+        s.bufferFrames = inputRate == nil ? nil : inputBuffer
         if let r = request {
             let t = Self.uptime()
             let live = dests.filter { $0.state == .running }

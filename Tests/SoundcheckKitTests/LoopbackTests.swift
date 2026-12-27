@@ -26,6 +26,28 @@ final class LoopbackTests: XCTestCase {
         vsc_capture_destroy(cap)
     }
 
+    /// Describes a recording as stretches of played audio and silence, to show what a failure looks like.
+    private func outline(_ got: [Int32], _ value: (Int) -> Int32, count: Int) -> String {
+        var place: [Int32: Int] = [:]
+        for f in 0..<count { place[value(f)] = f }
+        var out: [String] = [], i = 0
+        while i < got.count, out.count < 40 {
+            let start = i
+            if got[i] == 0 {
+                while i < got.count, got[i] == 0 { i += 1 }
+                out.append("\(start): \(i - start) silent")
+            } else if let first = place[got[i]] {
+                var f = first
+                while i < got.count, got[i] == value(f) { i += 1; f += 1 }
+                out.append("\(start): \(i - start) played from \(first)")
+            } else {
+                while i < got.count, got[i] != 0, place[got[i]] == nil { i += 1 }
+                out.append("\(start): \(i - start) unknown")
+            }
+        }
+        return out.joined(separator: "; ")
+    }
+
     /// Follows the played samples through a recording. Returns how many silent frames interrupt them, and how many of
     /// those stand in for played audio rather than delay it. Nil if anything else differs. Played samples are never 0.
     private func silences(in got: [Int32], from start: Int, played: Range<Int>, _ value: (Int) -> Int32) -> (silent: Int, lost: Int)? {
@@ -122,6 +144,7 @@ final class LoopbackTests: XCTestCase {
                 let o = try XCTUnwrap(offset, "played samples not found")
                 // When the machine stalls, the driver skips cycles and says so. The recorder writes silence for them.
                 // Playback skips the same cycles, so the played audio must then carry on, with nothing else changed.
+                if t == 0, st.gap_frames > 0 { print("outline: \(st.gap_count) gaps, \(st.gap_frames) frames, player ended at \(ps.position): \(outline(got, { value(t, $0) }, count: 300 * 512))") }
                 let r = try XCTUnwrap(silences(in: got, from: o + 4800, played: 4800..<(300 * 512)) { value(t, $0) }, "track \(t): a sample is wrong, missing or out of order")
                 XCTAssertLessThanOrEqual(UInt64(r.silent), st.gap_frames, "track \(t): more silence than the driver skipped")
                 if t == 0, r.silent > 0 { print("driver skipped \(st.gap_frames) frames: \(r.silent) silent, of which \(r.lost) replaced played audio") }

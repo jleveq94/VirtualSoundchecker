@@ -12,6 +12,21 @@ A Mac app that records every channel of your console during a service, then play
 
 The button at the top right says **All good** or lists what needs attention. Check it before each service.
 
+### Dante Virtual Soundcard
+
+1. Start Dante Virtual Soundcard before opening Setup, and choose enough channels in it. It appears in the device list like any other interface.
+2. In Dante Controller, route the console's channels to this Mac. Route this Mac's channels back to the console's Dante inputs for soundcheck.
+3. Set the sample rate in Dante Controller, the same as the console. Leave the app's **Sample rate** on **Follow the console**.
+4. Use a wired network connection, not Wi-Fi.
+
+Dante Virtual Soundcard connects even when nothing is routed to it. The app warns you with **No audio arriving** if every channel is completely silent for 10 seconds.
+
+### USB from the console
+
+1. Install the console maker's Mac driver if it has one, then connect the USB cable directly to the Mac rather than through a hub.
+2. On the console, send its input channels to the USB outputs, ideally taken before any processing.
+3. For soundcheck, switch the console's channel inputs to the USB returns. Many consoles can do this for all channels at once.
+
 ## Record and soundcheck
 
 **Tracks** is the main view: one row per channel, with a waveform on the timeline. The **meter bridge** above it shows every input at once.

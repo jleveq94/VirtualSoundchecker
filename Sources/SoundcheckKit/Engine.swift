@@ -252,6 +252,9 @@ public final class Engine: @unchecked Sendable {
     private var waveformVersion = 0
     private let waveQueue = DispatchQueue(label: "vsc.waveform", qos: .utility)
     private var takePeaks: [Float] = []
+    /// When any channel being recorded last carried anything but pure digital zeros.
+    private var soundAt = Engine.uptime()
+    static let silenceLimit = 10.0
     private var clips: [UInt64] = []
     private var events: [LogEvent] = []
     private var eventID = 0
@@ -1123,6 +1126,9 @@ public final class Engine: @unchecked Sendable {
         if takePeaks.count != ch.count { takePeaks = Array(repeating: 0, count: ch.count) }
     }
 
+    /// A live console always sends some noise, so pure zeros on every channel mean nothing is routed here.
+    private var inputsSilent: Bool { audioFlowing && Self.uptime() - soundAt > Self.silenceLimit }
+
     private func updateLevels() {
         var l = Levels()
         for i in config.channels.indices {
@@ -1133,6 +1139,13 @@ public final class Engine: @unchecked Sendable {
             l.clipped.append(clips[i] > 0)
         }
         let t = Self.uptime(), peaks = audioFlowing ? l.inputs : []
+        if !audioFlowing || config.channels.indices.contains(where: { config.records(config.channels[$0]) && l.inputs[$0] > 0 }) {
+            soundAt = t
+            lastProblem["silence"] = nil
+        } else if request != nil, inputsSilent, lastProblem["silence"] == nil {
+            lastProblem["silence"] = t
+            log(.warning, "Recording, but every channel is silent. Check the routing to this Mac.", alert: true)
+        }
         recent.append((t, peaks))
         if let first = recent.first, t - first.at > Double(config.preRecordSeconds) + 12 { recent.removeFirst(recent.count > 400 ? 2 : 1) }
         if request != nil, liveWave != nil {
@@ -1208,6 +1221,10 @@ public final class Engine: @unchecked Sendable {
         else {
             let off = config.channels.count - armed.count
             add("channels", .ok, "\(armed.count) channels ready", off == 0 ? "" : off == 1 ? "1 channel is not armed and will not be recorded." : "\(off) channels are not armed and will not be recorded.")
+        }
+
+        if inputsSilent, !armed.isEmpty, bad.isEmpty {
+            add("silence", .warning, "No audio arriving", "Every channel is completely silent. For Dante, check the routing in Dante Controller. For USB, check the console's USB sends. Also check that this app may use the microphone in System Settings.")
         }
 
         let outs = config.channels.compactMap(\.output)

@@ -31,6 +31,7 @@ public final class SimulatedBackend: AudioBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var present = true
     private var frozen = false
+    private var silent = false
     private var rate: Double
     private let channels: Int
     private var input: Runner?
@@ -67,6 +68,8 @@ public final class SimulatedBackend: AudioBackend, @unchecked Sendable {
     public func setPresent(_ p: Bool) { locked { present = p } }
     /// Simulates a driver that stays listed but stops calling back.
     public func setFrozen(_ f: Bool) { locked { frozen = f } }
+    /// Simulates a device that runs with nothing routed to it.
+    public func setSilent(_ s: Bool) { locked { silent = s } }
     public func setRate(_ r: Double) { locked { rate = r } }
 
     public func devices() -> [AudioDevice] {
@@ -87,10 +90,11 @@ public final class SimulatedBackend: AudioBackend, @unchecked Sendable {
         let views = (0..<n).map { vsc_in_view(data: UnsafePointer(buffer + $0), stride: UInt32(n)) }
         input = Runner(rate: rate) { [weak self] frame, ns in
             guard let self, self.locked({ self.present && !self.frozen }) else { return }
+            let quiet = self.locked { self.silent }
             for c in 0..<n {
                 let step = 2 * Float.pi * (110 + 20 * Float(c)) / Float(rate)
                 let swell = 0.5 + 0.5 * sinf(Float(Double(frame) / rate) * (0.7 + 0.13 * Float(c)) + Float(c))
-                let level = 0.6 * swell * swell
+                let level = quiet ? 0 : 0.6 * swell * swell
                 for i in 0..<512 {
                     buffer[i * n + c] = level * sinf(step * Float((frame + UInt64(i)) % UInt64(rate)))
                 }

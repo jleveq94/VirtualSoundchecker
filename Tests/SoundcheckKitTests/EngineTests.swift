@@ -106,6 +106,15 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(s[0].info.duration, wall, accuracy: 0.4)
     }
 
+    func testWarnsWhenNothingIsRoutedHere() {
+        sim.setSilent(true); boot(); call { engine.startRecording($0) }
+        until("recording") { $0.phase == .recording }
+        XCTAssertFalse(snap.checks.contains { $0.id == "silence" }, "not before it has had time to arrive")
+        until("warned") { s in s.checks.contains { $0.id == "silence" && $0.level == .warning } && s.events.contains { $0.text.contains("every channel is silent") } }
+        XCTAssertEqual(snap.phase, .recording, "it keeps recording")
+        sim.setSilent(false); until("cleared", 3) { !$0.checks.contains { $0.id == "silence" } }
+    }
+
     func testFrozenDriverIsRestarted() {
         boot(); call { engine.startRecording($0) }
         until("recording") { $0.phase == .recording }

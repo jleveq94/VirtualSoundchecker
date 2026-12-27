@@ -154,7 +154,7 @@ public final class CoreAudioBackend: AudioBackend, @unchecked Sendable {
         guard let id = Self.find(uid) else { throw EngineError("The playback device is not connected.") }
         guard Self.channelCount(id, kAudioObjectPropertyScopeOutput) > 0 else { throw EngineError("The playback device has no outputs.") }
         let got = setRate(id, sampleRate)
-        guard got == sampleRate else { throw EngineError("This recording is \(Int(sampleRate)) Hz but the device is locked to \(Int(got)) Hz. Change the console's sample rate.") }
+        guard got == sampleRate else { throw EngineError("This recording is \(Int(sampleRate)) Hz but the device is locked to \(Int(got)) Hz. Change the sample rate on the console, or in Dante Controller for Dante Virtual Soundcard.") }
         try checkFormat(id, kAudioObjectPropertyScopeOutput)
         setBufferSize(id)
         output = try run(id, vsc_player_ioproc, player)

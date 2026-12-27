@@ -267,7 +267,7 @@ final class EngineTests: XCTestCase {
         config.channels[2].armed = false; config.recordEverything = true
         boot(); until("device") { $0.deviceConnected }; usleep(3_000_000)
         call { engine.startRecording($0) }; until("two copies") { $0.phase == .recording && $0.take?.destinations.count == 2 }
-        XCTAssertGreaterThan(engine.levels().position, 1.9)
+        until("the playhead starts in the past", 2) { _ in engine.levels().position > 1.9 }     // set by the next 50 ms tick
         let state = RemoteState(snap, levels: engine.levels(), channels: config.channels, now: now.value)
         XCTAssertEqual(state.elapsed - state.sinceStart, 2, accuracy: 0.3, "a held Record button must not see an old recording")
         usleep(1_000_000); call { engine.stopRecording($0) }; until("closed") { $0.phase == .idle }; usleep(300_000)

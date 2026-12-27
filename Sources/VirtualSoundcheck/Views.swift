@@ -120,7 +120,7 @@ struct StatusStrip: View {
             }
         }
     }
-    private func left(_ h: Double) -> String { h > 99 ? "99 h+" : String(format: "%d:%02d", Int(h), Int(h * 60) % 60) }
+    private func left(_ h: Double) -> String { h > 99 ? "99 h+" : h >= 1 ? "\(Int(h)) h \(Int(h * 60) % 60) min" : "\(Int(h * 60)) min" }
 
     private var viewControls: some View {
         HStack(spacing: 1) {
@@ -343,7 +343,7 @@ struct ChannelsView: View {
 
     private var toolbar: some View {
         HStack(spacing: 14) {
-            devicePicker.frame(maxWidth: 440)
+            devicePicker.frame(maxWidth: 440, alignment: .leading)
             if model.snapshot.deviceConnected { Text(kHz(model.snapshot.sampleRate)).foregroundStyle(.secondary) }
             Spacer()
             Button("Clear Clips") { model.engine.resetClips() }.buttonStyle(PanelButton())
@@ -358,12 +358,20 @@ struct ChannelsView: View {
     private var devicePicker: some View {
         let usable: [AudioDevice] = model.snapshot.devices.filter { $0.inputs > 0 }
         let selection = Binding<String?>(get: { model.config.deviceUID }, set: { choose($0) })
-        return Picker("Audio device", selection: selection) {
-            Text("Choose…").tag(String?.none)
-            ForEach(usable) { d in Text(verbatim: "\(d.name)  (\(d.inputs) in, \(d.outputs) out)").tag(String?.some(d.uid)) }
-            if let uid = model.config.deviceUID, !usable.contains(where: { $0.uid == uid }) {
-                Text(verbatim: "\(model.config.deviceName ?? "Saved device")  (not connected)").tag(String?.some(uid))
-            }
+        let missing: Bool = model.device == nil
+        let title: String = model.device.map { "\($0.name)  (\($0.inputs) in, \($0.outputs) out)" } ?? model.config.deviceName.map { "\($0)  (not connected)" } ?? "Choose…"
+        return HStack(spacing: 10) {
+            Text("Audio device").font(.system(size: 12)).foregroundStyle(Theme.dim)
+            PanelMenu(title: title, on: missing, tint: Theme.amber) {
+                Picker("Audio device", selection: selection) { deviceChoices(usable) }.pickerStyle(.inline).labelsHidden()
+            }.accessibilityLabel("Audio device: \(title)")
+        }
+    }
+    @ViewBuilder private func deviceChoices(_ usable: [AudioDevice]) -> some View {
+        Text("Choose…").tag(String?.none)
+        ForEach(usable) { d in Text(verbatim: "\(d.name)  (\(d.inputs) in, \(d.outputs) out)").tag(String?.some(d.uid)) }
+        if let uid = model.config.deviceUID, !usable.contains(where: { $0.uid == uid }) {
+            Text(verbatim: "\(model.config.deviceName ?? "Saved device")  (not connected)").tag(String?.some(uid))
         }
     }
 

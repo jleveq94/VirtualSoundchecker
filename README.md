@@ -52,7 +52,7 @@ Every recording also includes the 10 seconds before it was started, so a late pr
 
 Click the timeline to move the playhead. Double-click the strip above it to add a marker. Drag a marker to move it, double-click to rename it, and right-click to delete it. Drag along the time ruler to loop any stretch. Pinch or Command-scroll to zoom.
 
-Double-click a track name to rename it, drag its number to reorder it, and right-click for colours. **View** sets track height and waveform size. The **marker list** holds a name, a note and a colour for each marker.
+Double-click a track name to rename it, drag its number to reorder it, and right-click for colours. Tracks start with a colour that fits their name: drums, bass, guitars, keys, vocals, speech and room mics each have their own. **View**, at the bottom right, sets track height and waveform size. The **marker list** holds a name, a note and a colour for each marker.
 
 **Lock** ignores every click and key until you press Esc, so nobody can bump a control mid-service. Schedules and Companion keep working. Settings can lock the window for you whenever a recording runs, and can record every channel whatever is armed.
 

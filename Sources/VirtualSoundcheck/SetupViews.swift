@@ -84,7 +84,7 @@ struct SettingsView: View {
                 Toggle("Open at login", isOn: $model.launchAtLogin)
             }
             remote
-        }.formStyle(.grouped).scrollContentBackground(.hidden).frame(maxWidth: 720).frame(maxWidth: .infinity)
+        }.formStyle(.grouped).scrollContentBackground(.hidden).scrollIndicators(.never).frame(maxWidth: 720).frame(maxWidth: .infinity)
     }
 
     private func pickPrimary() { if let f = model.chooseFolder("Choose where recordings are saved") { model.config.primaryFolder = f } }

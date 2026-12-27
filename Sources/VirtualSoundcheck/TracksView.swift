@@ -169,7 +169,7 @@ struct TrackTools: View {
 
     private var masterFader: some View {
         HStack(spacing: 6) {
-            Slider(value: $model.config.mixLevel, in: Channel.silence...6).controlSize(.mini).frame(width: 70).accessibilityLabel("Stereo mix level")
+            Slider(value: $model.config.mixLevel, in: Channel.silence...6).controlSize(.mini).tint(Theme.dim).frame(width: 70).accessibilityLabel("Stereo mix level")
             Text(decibels(model.config.mixLevel)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.dim).frame(width: 48, alignment: .leading)
                 .onTapGesture(count: 2) { model.config.mixLevel = 0 }.help("Double-click for 0 dB")
         }
@@ -271,9 +271,9 @@ struct TrackHeader: View {
 
     private func fader(_ c: Channel) -> some View {
         HStack(spacing: 6) {
-            Slider(value: bind(\.level, 0), in: Channel.silence...6).controlSize(.mini).accessibilityLabel("Level of \(name)")
+            Slider(value: bind(\.level, 0), in: Channel.silence...6).controlSize(.mini).tint(Theme.dim).accessibilityLabel("Level of \(name)")
             Text(decibels(c.level)).frame(width: 46, alignment: .trailing).onTapGesture(count: 2) { model.edit(id) { $0.level = 0 } }.help("Double-click for 0 dB")
-            Slider(value: bind(\.pan, 0), in: -1...1).controlSize(.mini).frame(width: 52).accessibilityLabel("Pan of \(name)")
+            Slider(value: bind(\.pan, 0), in: -1...1).controlSize(.mini).tint(Theme.dim).frame(width: 52).accessibilityLabel("Pan of \(name)")
             Text(pan(c.pan)).frame(width: 26, alignment: .leading).onTapGesture(count: 2) { model.edit(id) { $0.pan = 0 } }.help("Double-click for centre")
         }.font(.system(size: 10).monospacedDigit()).foregroundStyle(Theme.dim)
     }

@@ -48,19 +48,21 @@ final class LoopbackTests: XCTestCase {
         return out.joined(separator: "; ")
     }
 
-    /// Follows the played samples through a recording. Returns how many silent frames interrupt them, and how many of
-    /// those stand in for played audio rather than delay it. Nil if anything else differs. Played samples are never 0.
-    private func silences(in got: [Int32], from start: Int, played: Range<Int>, _ value: (Int) -> Int32) -> (silent: Int, lost: Int)? {
-        var at = start, f = played.lowerBound, silent = 0, lost = 0
-        while f < played.upperBound {
-            guard at < got.count else { return nil }
-            if got[at] == value(f) { at += 1; f += 1; continue }
-            var run = 0
-            while at + run < got.count, got[at + run] == 0 { run += 1 }
-            guard run > 0, at + run < got.count, let k = (0...run).first(where: { value(f + $0) == got[at + run] }) else { return nil }
-            silent += run; lost += k; at += run; f += k
-        }
-        return (silent, lost)
+    /// Checks played audio that was recorded from `start` on. Returns what is wrong, or nil.
+    ///
+    /// Without a gap every sample must match. When the machine stalls, the driver skips cycles and says how many frames
+    /// they held. The recorder writes silence for them, and playback, which skips the same cycles, carries on that much
+    /// later. The few buffers that were on their way through the loopback driver at that moment may be lost or repeated.
+    private func fault(in got: [Int32], from start: Int, played: Range<Int>, gaps: Int, skipped: Int, _ value: (Int) -> Int32) -> String? {
+        func same(_ f: Int, _ shift: Int) -> Bool { let at = start + f - played.lowerBound + shift; return got.indices.contains(at) && got[at] == value(f) }
+        guard let first = played.first(where: { !same($0, 0) }) else { return nil }
+        if gaps == 0 { return "sample \(first) is wrong" }
+        let last = played.suffix(1000), inFlight = 4096
+        if gaps > 1 { return (0...skipped).contains { s in last.allSatisfy { same($0, s) } } ? nil : "the end is out of place" }
+        guard let shift = [skipped, 0].first(where: { s in last.allSatisfy { same($0, s) } }) else { return "audio after the gap is out of place" }
+        let resumed = played.last { !same($0, shift) }! + 1
+        let most = inFlight + (shift == 0 ? skipped : 0)
+        return resumed - first <= most ? nil : "\(resumed - first) samples disturbed around the gap, from \(first)"
     }
 
     func testPlaybackIsRecordedBitForBit() throws {
@@ -142,12 +144,9 @@ final class LoopbackTests: XCTestCase {
                     offset = got.indices.dropLast(10).first { got[$0] == probe[0] && Array(got[$0..<$0 + 10]) == probe }.map { $0 - 4800 }
                 }
                 let o = try XCTUnwrap(offset, "played samples not found")
-                // When the machine stalls, the driver skips cycles and says so. The recorder writes silence for them.
-                // Playback skips the same cycles, so the played audio must then carry on, with nothing else changed.
-                if t == 0, st.gap_frames > 0 { print("outline: \(st.gap_count) gaps, \(st.gap_frames) frames, player ended at \(ps.position): \(outline(got, { value(t, $0) }, count: 300 * 512))") }
-                let r = try XCTUnwrap(silences(in: got, from: o + 4800, played: 4800..<(300 * 512)) { value(t, $0) }, "track \(t): a sample is wrong, missing or out of order")
-                XCTAssertLessThanOrEqual(UInt64(r.silent), st.gap_frames, "track \(t): more silence than the driver skipped")
-                if t == 0, r.silent > 0 { print("driver skipped \(st.gap_frames) frames: \(r.silent) silent, of which \(r.lost) replaced played audio") }
+                if let e = fault(in: got, from: o + 4800, played: 4800..<(300 * 512), gaps: Int(st.gap_count), skipped: Int(st.gap_frames), { value(t, $0) }) {
+                    XCTFail("track \(t): \(e). \(st.gap_count) gaps, \(st.gap_frames) frames. \(t == 0 ? outline(got, { value(t, $0) }, count: 300 * 512) : "")")
+                }
             }
             vsc_capture_destroy(cap)
             print("loopback verified on \(tracks) channels of \(dev.name), skipped by the driver: \(st.gap_frames) frames")

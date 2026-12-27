@@ -67,8 +67,10 @@ struct TracksView: View {
                 .disabled(model.isRecording)
                 .popover(isPresented: $showSessions, arrowEdge: .bottom) { SessionList { showSessions = false } }
             transport
-            Button { model.marker() } label: { Label("Marker", systemImage: "bookmark") }
-                .disabled(s.take == nil && s.playback == nil).help("Adds a marker here (M)")
+            if !model.isRecording {     // while recording, the header has this button
+                Button { model.marker() } label: { Label("Marker", systemImage: "bookmark") }
+                    .disabled(s.playback == nil).help("Adds a marker here (M)")
+            }
             Spacer()
             if !s.muted.isEmpty || !s.soloed.isEmpty { Button("Clear M/S") { model.engine.clearSoloAndMute() }.help("Turns off every mute and solo") }
             Button(allArmed ? "Disarm All" : "Arm All") { let on = !allArmed; for i in model.config.channels.indices { model.config.channels[i].armed = on } }
@@ -125,7 +127,7 @@ struct TracksView: View {
                         }.frame(height: 46)
                     }
                 }
-            }
+            }.scrollIndicators(.never)      // a visible scroller would narrow the lanes and misalign the ruler
         }
     }
     private func hue(_ i: Int) -> Double { (0.52 + Double(i / 4) * 0.13).truncatingRemainder(dividingBy: 1) }
@@ -141,8 +143,8 @@ struct TracksView: View {
                 MeterView(index: (s.phase == .playing ? r.saved : r.config) ?? -1, playback: s.phase == .playing).frame(height: 7)
             }
             TrackButton(letter: "R", name: "Record \(r.name)", on: armed, color: .red) {
-                if let i = r.config, model.config.channels.indices.contains(i) { model.config.channels[i].armed.toggle() }
-            }.disabled(model.isRecording || r.config == nil).help("Arm: include this track when recording")
+                if !model.isRecording, let i = r.config, model.config.channels.indices.contains(i) { model.config.channels[i].armed.toggle() }
+            }.disabled(r.config == nil).allowsHitTesting(!model.isRecording).help("Arm: include this track when recording")
             TrackButton(letter: "S", name: "Solo \(r.name)", on: soloed, color: .yellow) {
                 model.engine.setSolo(!soloed, channel: r.id, only: NSEvent.modifierFlags.contains(.command))
             }.help("Solo in playback. Command-click for only this track. Recording is not affected.")

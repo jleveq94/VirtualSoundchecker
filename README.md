@@ -5,14 +5,29 @@ A Mac app that records every channel of your console during a service, then play
 ## Set up
 
 1. Open the app and allow microphone access. macOS treats every audio input as a microphone and delivers silence until you allow it.
-2. On **Channels**, choose your console or interface.
+2. On **Setup**, choose your console or interface.
 3. Click **Add all inputs**. Each channel records from the same-numbered input and plays back to the same-numbered output. Change either from its menu. **Name List…** takes names pasted from a patch sheet.
 4. In **Settings**, choose where recordings go and, on a second drive, a **backup copy**.
 5. On **Schedule**, add your services. Set the start a few minutes early.
 
 The button at the top right says **All good** or lists what needs attention. Check it before each service.
 
-To soundcheck, set the console's channel inputs to the USB, Dante or MADI returns from the Mac, open **Soundcheck**, choose a recording and press play. **Loop** repeats the section between two markers.
+## Record and soundcheck
+
+**Tracks** is the main view: one row per channel, with a waveform on the timeline.
+
+| Control | What it does |
+|---|---|
+| **R** | Arms a track. Every armed track records. **Arm All** does them all. |
+| **S**, **M** | Solo and mute, for playback only. They never change what is recorded. Command-click **S** for only that track. |
+| Space | Play or pause |
+| M | Add a marker, while recording or playing |
+| Left and right arrows | Previous and next marker |
+| L | Loop between the markers around the playhead |
+
+Click the timeline to move the playhead. Double-click the strip above it to add a marker. Drag a marker to move it, double-click to rename it, and right-click to delete it. Pinch or Command-scroll to zoom.
+
+When you stop recording, that recording opens on the timeline ready to play. To soundcheck, set the console's channel inputs to the USB, Dante or MADI returns from the Mac and press space. Pressing record always starts a new recording. It never records over an old one.
 
 ## What happens when something goes wrong
 
@@ -34,7 +49,7 @@ It cannot record while the Mac is asleep or shut down. Keep it plugged in, leave
 
 ## Files
 
-Each recording is a folder of mono WAV files named by channel, which any DAW opens, plus `session.json` with markers, peaks and the patch. Files switch to RF64 past 4 GB.
+Each recording is a folder of mono WAV files named by channel, which any DAW opens, plus `session.json` with markers, peaks and the patch, and `waveform.json` for drawing. Files switch to RF64 past 4 GB.
 
 32 channels of 24-bit, 48 kHz audio use about 16.6 GB an hour for each copy.
 

@@ -87,15 +87,19 @@ static void test_stall_keeps_sync(void) {
     for (int i = 0; i < 100; i++, f += BLOCK) { feed(c, &b, f, BLOCK, 0, (double)f, true); vsc_sleep_ms(1); }
     vsc_recorder_test_set_fault(r, 1, 0);
     for (int i = 0; i < 300; i++, f += BLOCK) feed(c, &b, f, BLOCK, 0, (double)f, true);   // 3.2 s into a 1 s buffer
-    vsc_recorder_test_set_fault(r, 0, 0); vsc_sleep_ms(200);
+    vsc_recorder_test_set_fault(r, 0, 0);
+    // How long the disk takes to catch up is its own business. Everything after it has must be there.
+    vsc_recorder_status w; int waited = 0;
+    do { vsc_sleep_ms(10); vsc_recorder_get_status(r, &w); } while (w.buffer_fill > 0.5 && ++waited < 1000);
+    CHECK(w.buffer_fill <= 0.5);
     uint64_t resume = f;
     for (int i = 0; i < 100; i++, f += BLOCK) { feed(c, &b, f, BLOCK, 0, (double)f, true); vsc_sleep_ms(1); }
     vsc_recorder_status s = finish(c, r); vsc_recorder_release(r);
     CHECK(s.state == VSC_REC_FINISHED && s.dropped_frames > 0 && s.written_frames == f && s.timeline_frames == f);
-    uint64_t got, bad = 0; int32_t *d = load24(path(n[0]), &got);
-    for (uint64_t k = 0; k < got; k++) bad += d[k] != 0 && d[k] != code(1, k);
-    for (uint64_t k = resume; k < got; k++) bad += d[k] != code(1, k);
-    CHECK(got == f && bad == 0); free(d);
+    uint64_t got, misplaced = 0, missing = 0; int32_t *d = load24(path(n[0]), &got);
+    for (uint64_t k = 0; k < got; k++) misplaced += d[k] != 0 && d[k] != code(1, k);
+    for (uint64_t k = resume; k < got; k++) missing += d[k] == 0;
+    CHECK(got == f); CHECK(misplaced == 0); CHECK(missing == 0); free(d);
     vsc_capture_destroy(c); free(b.buf);
 }
 

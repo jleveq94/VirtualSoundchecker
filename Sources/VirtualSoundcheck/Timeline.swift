@@ -126,19 +126,25 @@ final class LaneNSView: TimeNSView {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         c.setFillColor(Theme.laneNS.cgColor)
         c.fill(bounds)
-        c.setFillColor(Theme.lineNS.withAlphaComponent(0.55).cgColor)
+        c.setFillColor(Theme.lineNS.withAlphaComponent(0.5).cgColor)
         let step = TimelineModel.step(width: bounds.width, span: span)
         var t = (start / step).rounded(.up) * step
         while t < start + span { c.fill(CGRect(x: x(t).rounded(), y: 0, width: 1, height: bounds.height)); t += step }
         let bins = look.bins, binSeconds = look.binSeconds
-        // The recorded stretch stands slightly proud of the empty track.
-        let from = max(0, x(0)), to = min(bounds.width, x(look.recording ? Double(bins.count) * binSeconds : look.length))
+        // The recorded stretch, drawn as one block in the track's colour.
+        let from = max(-6, x(0)), to = min(bounds.width + 6, x(look.recording ? Double(bins.count) * binSeconds : look.length))
         if !bins.isEmpty, to > from {
-            c.setFillColor((look.recording ? Theme.redNS : NSColor.white).withAlphaComponent(look.recording ? 0.13 : look.dimmed ? 0.02 : 0.045).cgColor)
-            c.fill(CGRect(x: from, y: 0, width: to - from, height: bounds.height))
+            let block = CGRect(x: from, y: 1.5, width: to - from, height: bounds.height - 3)
+            let shape = CGPath(roundedRect: block, cornerWidth: min(4, block.width / 2), cornerHeight: min(4, block.height / 2), transform: nil)
+            c.addPath(shape)
+            c.setFillColor((look.recording ? Theme.redNS : look.color).withAlphaComponent(look.dimmed ? 0.08 : look.recording ? 0.26 : 0.2).cgColor)
+            c.fillPath()
+            c.addPath(shape)
+            c.setStrokeColor((look.recording ? Theme.redNS : look.color).withAlphaComponent(look.dimmed ? 0.15 : 0.5).cgColor)
+            c.strokePath()
         }
-        let middle = bounds.midY, half = bounds.height / 2 - 3
-        c.setFillColor(look.color.withAlphaComponent(look.dimmed ? 0.25 : 1).cgColor)
+        let middle = bounds.midY, half = bounds.height / 2 - 4
+        c.setFillColor(look.color.withAlphaComponent(look.dimmed ? 0.25 : 0.95).cgColor)
         let base = bins.startIndex, perPixel = span / Double(max(bounds.width, 1)) / binSeconds
         for px in 0..<Int(bounds.width) {
             let first = Int(start / binSeconds + Double(px) * perPixel)
@@ -150,11 +156,11 @@ final class LaneNSView: TimeNSView {
             c.fill(CGRect(x: CGFloat(px), y: middle - h, width: 1, height: h * 2))
         }
         for m in look.markers {
-            c.setFillColor(Theme.marker(m.color).withAlphaComponent(0.5).cgColor)
+            c.setFillColor(Theme.marker(m.color).withAlphaComponent(0.6).cgColor)
             c.fill(CGRect(x: x(m.seconds).rounded(), y: 0, width: 1, height: bounds.height))
         }
         if let l = look.loop {
-            c.setFillColor(Theme.accentNS.withAlphaComponent(0.1).cgColor)
+            c.setFillColor(Theme.accentNS.withAlphaComponent(0.13).cgColor)
             c.fill(CGRect(x: x(l.lowerBound), y: 0, width: x(l.upperBound) - x(l.lowerBound), height: bounds.height))
         }
     }
@@ -201,15 +207,14 @@ final class RulerNSView: TimeNSView {
 
     override func draw(_ dirty: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
+        c.setFillColor(Theme.backNS.cgColor)
+        c.fill(CGRect(x: 0, y: 0, width: bounds.width, height: Self.flagHeight))
         c.setFillColor(Theme.panelNS.cgColor)
-        c.fill(bounds)
+        c.fill(CGRect(x: 0, y: Self.flagHeight, width: bounds.width, height: bounds.height - Self.flagHeight))
         let shown = sweep.flatMap { $0.moved ? min($0.from, $0.to)...max($0.from, $0.to) : nil } ?? loop
         if let l = shown {
-            let r = CGRect(x: x(l.lowerBound), y: Self.flagHeight, width: x(l.upperBound) - x(l.lowerBound), height: bounds.height - Self.flagHeight)
-            c.setFillColor(Theme.accentNS.withAlphaComponent(0.22).cgColor)
-            c.fill(r)
-            c.setFillColor(Theme.accentNS.cgColor)
-            c.fill(CGRect(x: r.minX, y: r.minY, width: r.width, height: 2))
+            c.setFillColor(Theme.accentNS.withAlphaComponent(0.55).cgColor)
+            c.fill(CGRect(x: x(l.lowerBound), y: Self.flagHeight, width: x(l.upperBound) - x(l.lowerBound), height: bounds.height - Self.flagHeight))
         }
         let step = TimelineModel.step(width: bounds.width, span: span)
         var t = (start / step).rounded(.up) * step
@@ -222,12 +227,10 @@ final class RulerNSView: TimeNSView {
         }
         for m in markers {
             let r = flag(m)
-            let tone = Theme.marker(m.color)
-            Theme.panelNS.setFill(); r.fill()
-            tone.withAlphaComponent(0.2).setFill(); r.fill(using: .sourceOver)
-            tone.setFill(); CGRect(x: r.minX, y: r.minY, width: 2, height: bounds.height - r.minY).fill()
+            Theme.marker(m.color).setFill()
+            NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3).fill()
             let style = NSMutableParagraphStyle(); style.lineBreakMode = .byTruncatingTail
-            (m.name as NSString).draw(in: r.insetBy(dx: 6, dy: 1.5), withAttributes: [.font: font, .foregroundColor: tone, .paragraphStyle: style])
+            (m.name as NSString).draw(in: r.insetBy(dx: 6, dy: 1.5), withAttributes: [.font: font, .foregroundColor: NSColor.black, .paragraphStyle: style])
         }
     }
 

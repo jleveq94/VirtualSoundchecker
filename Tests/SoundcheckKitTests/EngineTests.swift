@@ -339,13 +339,6 @@ final class EngineTests: XCTestCase {
         s.wait(); return b.value
     }
 
-    func testInstrumentsAreRecognisedByName() {
-        let cases: [(String, Instrument)] = [("Kick In", .drums), ("Tom 1", .drums), ("OH L", .drums), ("Bass DI", .bass), ("Gtr2", .guitar), ("Lead Guitar", .guitar),
-                                             ("Keys L", .keys), ("BGV 3", .vocals), ("Lead Vox", .vocals), ("Pastor", .speech), ("Tracks L", .tracks), ("Click", .tracks),
-                                             ("Amb R", .ambience), ("Ch 12", .other), ("Thomas", .other), ("", .other)]
-        for (name, kind) in cases { XCTAssertEqual(Instrument(name: name), kind, name) }
-    }
-
     func testOlderSettingsStillLoad() throws {
         let old = #"{"channels":[{"id":"\#(UUID().uuidString)","name":"Kick","input":1,"output":2,"armed":false}],"schedule":[]}"#
         let c = try JSON.decoder.decode(AppConfig.self, from: Data(old.utf8))

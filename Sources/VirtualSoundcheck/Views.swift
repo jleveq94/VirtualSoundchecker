@@ -22,9 +22,9 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             TransportBar()
-            Hairline()
-            tabBar
-            Hairline()
+            Rectangle().fill(Theme.line).frame(height: 1)
+            statusBar
+            Rectangle().fill(Theme.line).frame(height: 1)
             Group {
                 switch tab {
                 case .tracks: TracksView(timeline: model.timeline) { tab = .setup }
@@ -33,8 +33,6 @@ struct RootView: View {
                 case .settings: SettingsView()
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            Hairline()
-            StatusStrip(timeline: model.timeline, showsView: tab == .tracks && !model.config.channels.isEmpty)
         }
         .allowsHitTesting(!model.locked)
         .overlay { if model.locked { lockScreen } }
@@ -54,20 +52,21 @@ struct RootView: View {
         for wait in [0.05, 0.4] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { NSApp.mainWindow?.makeFirstResponder(nil) } }
     }
 
-    private var tabBar: some View {
-        HStack(spacing: 2) {
-            ForEach(Tab.allCases, id: \.self) { tabButton($0) }
-            Spacer(minLength: 12)
-            if tab == .tracks { TrackTools() }
-        }.padding(.horizontal, 10).frame(height: 38).background(Theme.panel)
+    private var statusBar: some View {
+        HStack(spacing: 18) {
+            HStack(spacing: 2) { ForEach(Tab.allCases, id: \.self) { tabButton($0) } }
+            Spacer(minLength: 8)
+            ViewThatFits(in: .horizontal) { StatusReadouts(); StatusReadouts(compact: true) }
+        }.padding(.horizontal, 12).frame(height: 32).background(Theme.panel)
     }
 
     private func tabButton(_ t: Tab) -> some View {
         let on: Bool = tab == t
         return Button { tab = t } label: {
-            Text(t.rawValue).font(.system(size: 12, weight: on ? .semibold : .medium)).foregroundStyle(on ? Theme.text : Theme.dim)
-                .padding(.horizontal, 11).frame(height: 24)
-                .background(Color.white.opacity(on ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle())
+            Text(t.rawValue).font(.system(size: 12, weight: .semibold)).foregroundStyle(on ? Theme.text : Theme.dim)
+                .padding(.horizontal, 12).frame(height: 32)
+                .overlay(alignment: .bottom) { Rectangle().fill(on ? Theme.accent : .clear).frame(height: 2) }
+                .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -76,73 +75,30 @@ struct RootView: View {
             Shield()
             Button { model.locked = false } label: {
                 Label("Locked. Press Esc or click here to unlock.", systemImage: "lock.fill")
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.black.opacity(0.85))
-                    .padding(.horizontal, 16).padding(.vertical, 9).background(Theme.amber, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
-            }.buttonStyle(.plain).padding(.bottom, 44).shadow(radius: 12)
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.black.opacity(0.85))
+                    .padding(.horizontal, 18).padding(.vertical, 10).background(Theme.amber, in: Capsule()).contentShape(Capsule())
+            }.buttonStyle(.plain).padding(.bottom, 22).shadow(radius: 12)
         }
     }
 }
 
-/// The foot of the window: how the machine is doing, and how the timeline is shown.
-struct StatusStrip: View {
+struct StatusReadouts: View {
+    var compact = false
     @EnvironmentObject var model: AppModel
-    @ObservedObject var timeline: TimelineModel
-    let showsView: Bool
-    @AppStorage("trackHeight") private var height = TrackHeight.medium
-    @AppStorage("showBridge") private var showBridge = true
-    @AppStorage("showMarkers") private var showMarkers = true
-    @AppStorage("waveBoost") private var boost = 1.0
     private var s: Snapshot { model.snapshot }
 
     var body: some View {
-        HStack(spacing: 16) {
-            ViewThatFits(in: .horizontal) { readouts(full: true); readouts(full: false) }
-            Spacer(minLength: 8)
-            if showsView {
-                if let p = s.playback, p.loop, p.loopEnd > p.loopStart {
-                    Readout(label: "Loop", value: "\(clock(p.loopStart)) to \(clock(p.loopEnd))", color: Theme.accent)
-                }
-                viewControls
-            }
-        }.padding(.horizontal, 12).frame(height: 27).background(Theme.panel)
-    }
-
-    private func readouts(full: Bool) -> some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 18) {
             if s.deviceConnected {
                 Readout(label: "Rate", value: kHz(s.sampleRate))
-                Readout(label: "Load", value: "\(s.audioLoad)%", color: s.audioLoad > 70 ? Theme.red : s.audioLoad > 40 ? Theme.amber : Theme.text)
+                Readout(label: "Audio load", value: "\(s.audioLoad)%", color: s.audioLoad > 70 ? Theme.red : s.audioLoad > 40 ? Theme.amber : Theme.text)
             } else { Readout(label: "Audio", value: "Not connected", color: Theme.amber) }
+            if !compact, let b = s.freeBytes { Readout(label: "Free", value: ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) }
             if let h = s.hoursLeft { Readout(label: "Record time left", value: left(h), color: h < 0.25 ? Theme.red : h < 1 ? Theme.amber : Theme.text) }
-            if full {
-                if let b = s.freeBytes { Readout(label: "Free", value: ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) }
-                Readout(label: "Pre-record", value: model.config.preRecordSeconds == 0 ? "Off" : "\(model.config.preRecordSeconds) s")
-            }
+            Readout(label: "Pre-record", value: model.config.preRecordSeconds == 0 ? "Off" : "\(model.config.preRecordSeconds) s")
         }
     }
-    private func left(_ h: Double) -> String { h > 99 ? "99 h+" : h >= 1 ? "\(Int(h)) h \(Int(h * 60) % 60) min" : "\(Int(h * 60)) min" }
-
-    private var viewControls: some View {
-        HStack(spacing: 1) {
-            Menu {
-                Picker("Track height", selection: $height) { ForEach(TrackHeight.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.inline)
-                Picker("Waveform size", selection: $boost) {
-                    ForEach([1.0, 1.5, 2.0, 3.0], id: \.self) { (b: Double) in Text(verbatim: String(format: "%g×", b)).tag(b) }
-                }.pickerStyle(.inline)
-                Divider()
-                Toggle("Meter Bridge", isOn: $showBridge)
-                Toggle("Marker List", isOn: $showMarkers)
-            } label: { Text("View") }
-                .menuStyle(.borderlessButton).tint(Theme.text).font(.system(size: 11, weight: .medium)).fixedSize().padding(.trailing, 8)
-            icon("minus", "Zoom out (G)") { timeline.zoom(in: false) }
-            icon("plus", "Zoom in (H)") { timeline.zoom(in: true) }
-            icon("arrow.left.and.right", "Show the whole recording (E)") { timeline.fit() }
-        }
-    }
-    private func icon(_ name: String, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: name).font(.system(size: 10, weight: .semibold)) }
-            .buttonStyle(PanelButton(width: 26, bare: true)).help(help).accessibilityLabel(help)
-    }
+    private func left(_ h: Double) -> String { h > 99 ? "99 h+" : String(format: "%d:%02d", Int(h), Int(h * 60) % 60) }
 }
 
 // MARK: Transport
@@ -157,78 +113,75 @@ struct TransportBar: View {
             transport
             recordButton
             display
-            Button("Marker") { model.marker() }.buttonStyle(PanelButton())
+            Button { model.marker() } label: { Label("Marker", systemImage: "bookmark.fill") }.buttonStyle(PanelButton())
                 .disabled(s.take == nil && s.playback == nil).help("Marks this moment, for example the start of a song (M)")
             if s.take?.stopAt != nil { Button("+15 min") { model.extend() }.buttonStyle(PanelButton()).help("Keep recording 15 minutes past the scheduled stop") }
             Spacer(minLength: 0)
+            Button { model.locked = true } label: { Label("Lock", systemImage: "lock.fill") }.buttonStyle(PanelButton())
+                .help("Ignores clicks and keys until you unlock it. Schedules and Companion keep working.")
             health
-            Button { model.locked = true } label: { Image(systemName: "lock") }.buttonStyle(PanelButton(width: 28)).accessibilityLabel("Lock window")
-                .help("Lock: ignores clicks and keys until you unlock it. Schedules and Companion keep working.")
         }
-        .padding(.leading, 84).padding(.trailing, 12)       // the window's own buttons sit at the left
-        .frame(height: 64).background(Theme.panel)
+        .padding(.leading, 86).padding(.trailing, 14)       // the window's own buttons sit at the left
+        .frame(height: 68)
+        .background(LinearGradient(colors: [Theme.raised, Theme.panel], startPoint: .top, endPoint: .bottom))
     }
 
-    /// One control in five parts, like the keys on a recorder.
     private var transport: some View {
         let playing: Bool = s.phase == .playing, loop: Bool = s.playback?.loop ?? false
-        return HStack(spacing: 0) {
+        return HStack(spacing: 4) {
             key("backward.end.fill", "Return to start (Home)") { model.seek(0) }
             key("backward.fill", "Previous marker (left arrow)") { model.timeline.follow = true; model.engine.jumpMarker(forward: false) }
             key(playing ? "pause.fill" : "play.fill", playing ? "Pause (space)" : "Play (space)", on: playing, tint: Theme.green) { model.timeline.follow = true; model.playPause() }
             key("forward.fill", "Next marker (right arrow)") { model.timeline.follow = true; model.engine.jumpMarker(forward: true) }
             key("repeat", "Loop between the markers around the playhead (L). Drag along the ruler to loop any stretch.", on: loop) { model.toggleLoop() }
-        }
-        .background(Color.white.opacity(0.07)).clipShape(RoundedRectangle(cornerRadius: 6)).disabled(s.playback == nil)
+        }.disabled(s.playback == nil)
     }
     private func key(_ icon: String, _ help: String, on: Bool = false, tint: Color = Theme.accent, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 13, weight: .medium)) }
+        Button(action: action) { Image(systemName: icon).font(.system(size: 13, weight: .semibold)).frame(height: 34) }
             .buttonStyle(TransportKey(on: on, tint: tint)).help(help).accessibilityLabel(help)
     }
 
     private var recordButton: some View {
         Button { if model.isRecording { model.confirmStop() } else { model.record() } } label: {
             ZStack {
-                Circle().strokeBorder(model.isRecording ? Theme.red : Color.white.opacity(0.22), lineWidth: 1.5)
-                if model.isRecording { RoundedRectangle(cornerRadius: 3).fill(Theme.red).frame(width: 15, height: 15) }
-                else { Circle().fill(Theme.red).padding(5) }
-            }.frame(width: 42, height: 42).contentShape(Circle())
+                Circle().fill(Color.black.opacity(0.35))
+                Circle().strokeBorder(Theme.red.opacity(model.isRecording ? 1 : 0.55), lineWidth: 2)
+                if model.isRecording { RoundedRectangle(cornerRadius: 3).fill(Theme.red).frame(width: 18, height: 18) }
+                else { Circle().fill(Theme.red).padding(6) }
+                if model.config.recordEverything, !model.isRecording { Image(systemName: "bolt.fill").font(.system(size: 14, weight: .bold)).foregroundStyle(.white) }
+            }.frame(width: 48, height: 48).contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(model.isRecording ? "Stop recording" : "Start recording")
         .help(model.isRecording ? "Stop recording" : model.config.recordEverything ? "Record every channel" : "Record the armed channels")
     }
 
-    /// The counter and what is happening, readable from across the room. Solid colour means recording.
+    /// The counter and what is happening, readable from across the room.
     private var display: some View {
-        let strong: Bool = s.phase == .recording || s.phase == .waiting
-        let ink: Color = s.phase == .waiting ? Color.black.opacity(0.85) : .white
-        return HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(headline).font(.system(size: 13, weight: .semibold)).foregroundStyle(strong ? ink : s.phase == .playing ? Theme.green : Theme.text)
-                Text(subline).font(.system(size: 11)).foregroundStyle(strong ? ink.opacity(0.85) : Theme.dim).lineLimit(1).truncationMode(.tail)
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(headline).font(.system(size: 13, weight: .bold)).foregroundStyle(color)
+                Text(subline).font(.system(size: 11)).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.tail)
             }.frame(maxWidth: .infinity, alignment: .leading)
-            Text(counter).font(.system(size: 30, weight: .medium)).monospacedDigit().foregroundStyle(strong ? ink : Theme.text).fixedSize()
+            VStack(alignment: .trailing, spacing: 0) {
+                Text(counter).font(.system(size: 27, weight: .medium, design: .monospaced)).foregroundStyle(color).fixedSize()
+                if let p = s.playback { Text("of \(clock(p.length))").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.dim) }
+            }
         }
-        .padding(.horizontal, 14).frame(minWidth: 250, maxWidth: 460).frame(height: 46)
-        .background(s.phase == .recording ? Color(nsColor: Theme.ns(0xC4332C)) : s.phase == .waiting ? Theme.amber : Theme.back, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 14).frame(minWidth: 270, maxWidth: 430).frame(height: 52)
+        .background(s.phase == .recording ? Color(nsColor: Theme.ns(0x35100F)) : s.phase == .waiting ? Color(nsColor: Theme.ns(0x3A2A08)) : Color.black.opacity(0.55),
+                    in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(model.isRecording ? color.opacity(0.7) : Theme.line))
         .accessibilityElement(children: .combine)
     }
 
-    /// Quiet while all is well. Filled in as soon as it is not.
     private var health: some View {
-        let ok: Bool = s.health == .ok
-        return Button { showChecks.toggle() } label: {
-            HStack(spacing: 6) {
-                if ok { Circle().fill(Theme.green).frame(width: 7, height: 7) } else { Image(systemName: s.health.symbol) }
-                Text(healthText).lineLimit(1)
-            }
-            .font(.system(size: 12, weight: ok ? .medium : .semibold))
-            .foregroundStyle(ok ? Theme.text : s.health == .warning ? Color.black.opacity(0.85) : .white)
-            .padding(.horizontal, 10).frame(height: 24)
-            .background(ok ? Color.clear : s.health.color, in: RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle())
+        Button { showChecks.toggle() } label: {
+            Label(healthText, systemImage: s.health.symbol).foregroundStyle(s.health.color).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                .padding(.horizontal, 12).frame(height: 30)
+                .background(s.health.color.opacity(0.14), in: Capsule()).overlay(Capsule().strokeBorder(s.health.color.opacity(0.4))).contentShape(Capsule())
         }
-        .buttonStyle(.plain).help("What the app is checking, and recent activity")
+        .buttonStyle(.plain)
         .popover(isPresented: $showChecks, arrowEdge: .bottom) { ChecksView() }
     }
 
@@ -246,6 +199,9 @@ struct TransportBar: View {
         case .playing: "Playing"
         }
     }
+    private var color: Color {
+        switch s.phase { case .recording: Theme.red; case .waiting: Theme.amber; case .playing: Theme.green; default: Theme.text }
+    }
     private var subline: String {
         if let t = s.take {
             let copies = t.destinations.filter(\.healthy).count
@@ -253,7 +209,7 @@ struct TransportBar: View {
             if let stop = t.stopAt { return "\(t.title), \(c), stops at \(stop.formatted(date: .omitted, time: .shortened))" }
             return "\(t.title), \(c)"
         }
-        if let p = s.playback { return "\(p.title), \(clock(p.length)) long" }
+        if let p = s.playback { return p.title }
         if let n = s.next { return "Next: \(n.name), \(n.start.formatted(.dateTime.weekday(.wide).hour().minute()))" }
         return "No services scheduled"
     }
@@ -268,8 +224,10 @@ struct TransportKey: ButtonStyle {
     var tint = Theme.accent
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration c: Configuration) -> some View {
-        c.label.foregroundStyle(on ? tint : Theme.text).frame(width: 38, height: 34)
-            .background(on ? tint.opacity(0.18) : Color.white.opacity(c.isPressed ? 0.12 : 0)).contentShape(Rectangle()).opacity(enabled ? 1 : 0.35)
+        c.label.foregroundStyle(on ? tint : Theme.text).frame(width: 36)
+            .background(on ? tint.opacity(0.2) : Color.black.opacity(c.isPressed ? 0.5 : 0.25), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? tint.opacity(0.7) : Color.white.opacity(0.08)))
+            .contentShape(Rectangle()).opacity(enabled ? 1 : 0.4)
     }
 }
 
@@ -318,7 +276,9 @@ struct PortMenu: View {
             Divider()
             ForEach(1..<(max(count, selection ?? 0) + 1), id: \.self) { n in Button(label(n)) { selection = n } }
         } label: { Text(selection.map(label) ?? "None").lineLimit(1) }
-        .menuStyle(.borderlessButton).tint(missing ? Theme.amber : Theme.text).well()
+        .menuStyle(.borderlessButton).tint(missing ? Theme.amber : Theme.text)
+        .padding(.horizontal, 8).frame(height: 24).background(Theme.raised, in: RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(missing ? Theme.amber : Color.white.opacity(0.07)))
         .accessibilityLabel(title)
     }
     private var missing: Bool { selection.map { $0 > count } == true }
@@ -335,7 +295,7 @@ struct ChannelsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            toolbar.padding(.horizontal, 14).frame(height: 48).disabled(model.isRecording)
+            toolbar.padding(.horizontal, 16).padding(.vertical, 12).disabled(model.isRecording)
             if model.config.channels.isEmpty { empty } else { table }
         }
         .sheet(isPresented: $showNames) { nameSheet }
@@ -343,7 +303,7 @@ struct ChannelsView: View {
 
     private var toolbar: some View {
         HStack(spacing: 14) {
-            devicePicker
+            devicePicker.frame(maxWidth: 440)
             if model.snapshot.deviceConnected { Text(kHz(model.snapshot.sampleRate)).foregroundStyle(.secondary) }
             Spacer()
             Button("Clear Clips") { model.engine.resetClips() }.buttonStyle(PanelButton())
@@ -358,25 +318,17 @@ struct ChannelsView: View {
     private var devicePicker: some View {
         let usable: [AudioDevice] = model.snapshot.devices.filter { $0.inputs > 0 }
         let selection = Binding<String?>(get: { model.config.deviceUID }, set: { choose($0) })
-        let missing: Bool = model.device == nil
-        let title: String = model.device.map { "\($0.name)  (\($0.inputs) in, \($0.outputs) out)" } ?? model.config.deviceName.map { "\($0)  (not connected)" } ?? "Choose…"
-        return HStack(spacing: 10) {
-            Text("Audio device").font(.system(size: 12)).foregroundStyle(Theme.dim)
-            PanelMenu(title: title, on: missing, tint: Theme.amber) {
-                Picker("Audio device", selection: selection) { deviceChoices(usable) }.pickerStyle(.inline).labelsHidden()
-            }.accessibilityLabel("Audio device: \(title)")
-        }
-    }
-    @ViewBuilder private func deviceChoices(_ usable: [AudioDevice]) -> some View {
-        Text("Choose…").tag(String?.none)
-        ForEach(usable) { d in Text(verbatim: "\(d.name)  (\(d.inputs) in, \(d.outputs) out)").tag(String?.some(d.uid)) }
-        if let uid = model.config.deviceUID, !usable.contains(where: { $0.uid == uid }) {
-            Text(verbatim: "\(model.config.deviceName ?? "Saved device")  (not connected)").tag(String?.some(uid))
+        return Picker("Audio device", selection: selection) {
+            Text("Choose…").tag(String?.none)
+            ForEach(usable) { d in Text(verbatim: "\(d.name)  (\(d.inputs) in, \(d.outputs) out)").tag(String?.some(d.uid)) }
+            if let uid = model.config.deviceUID, !usable.contains(where: { $0.uid == uid }) {
+                Text(verbatim: "\(model.config.deviceName ?? "Saved device")  (not connected)").tag(String?.some(uid))
+            }
         }
     }
 
     private var addMenu: some View {
-        PanelMenu(title: "Add Channels") {
+        PanelMenu(title: "Add Channels", icon: "plus") {
             if let d = model.device, d.inputs > model.config.channels.count {
                 Button("All \(d.inputs) inputs") { addAll(d.inputs) }
                 Divider()
@@ -400,7 +352,7 @@ struct ChannelsView: View {
 
     private var empty: some View {
         VStack(spacing: 14) {
-            Mark().padding(.bottom, 8)
+            Image(systemName: "slider.vertical.3").font(.system(size: 44)).foregroundStyle(.secondary)
             if let d = model.device {
                 Text("Add the channels you want to record").font(.title3)
                 Button("Add all \(d.inputs) inputs") { addAll(d.inputs) }.controlSize(.large).keyboardShortcut(.defaultAction)
@@ -411,46 +363,44 @@ struct ChannelsView: View {
     private var table: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text("Arm").frame(width: 40); Text("Name").frame(width: 200, alignment: .leading)
+                Text("Record").frame(width: 50); Text("Name").frame(width: 190, alignment: .leading)
                 Text("Input").frame(width: 130, alignment: .leading); Text("Playback output").frame(width: 130, alignment: .leading)
                 Text("Level"); Spacer()
-            }.font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim).padding(.horizontal, 14).padding(.bottom, 6)
-            Hairline()
+            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 4)
+            Divider()
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(model.config.channels.enumerated()), id: \.element.id) { i, c in
-                        row(i, c).padding(.horizontal, 14).frame(height: 33)
-                            .overlay(alignment: .leading) { Rectangle().fill(Color(nsColor: Theme.track(c.color, name: c.name))).frame(width: 3) }
-                            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line.opacity(0.6)).frame(height: 1) }
+                        row(i, c).padding(.horizontal, 16).padding(.vertical, 5)
+                            .background(i.isMultiple(of: 2) ? Theme.panel.opacity(0.6) : .clear)
                     }
                 }
-            }.background(Theme.lane)
+            }
         }
     }
 
     private func row(_ i: Int, _ c: Channel) -> some View {
         HStack(spacing: 12) {
             if model.isRecording { fixedCells(c) } else { editCells(c) }
-            MeterView(index: i, playback: false).frame(maxWidth: 340).frame(height: 5).opacity(model.config.records(c) ? 1 : 0.35)
-            Spacer(minLength: 0)
-            Button { model.config.channels.removeAll { $0.id == c.id } } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
-                .buttonStyle(PanelButton(width: 24, bare: true)).disabled(model.isRecording).help("Remove this channel").accessibilityLabel("Remove \(c.name)")
+            Circle().fill(Color(nsColor: Theme.track(c.color, row: i))).frame(width: 8, height: 8)
+            MeterView(index: i, playback: false).frame(height: 9).opacity(c.armed ? 1 : 0.35)
+            Button { model.config.channels.removeAll { $0.id == c.id } } label: { Image(systemName: "minus.circle") }
+                .buttonStyle(.plain).foregroundStyle(.secondary).disabled(model.isRecording).accessibilityLabel("Remove \(c.name)")
         }
     }
 
     /// Plain, readable text while recording: nothing here can be changed, and people need to read it.
     @ViewBuilder private func fixedCells(_ c: Channel) -> some View {
         Image(systemName: c.armed ? "record.circle.fill" : "circle").foregroundStyle(c.armed ? Color.red : Color.secondary)
-            .frame(width: 40).accessibilityLabel(c.armed ? "Recording" : "Not recording")
-        Text(c.name).fontWeight(.medium).lineLimit(1).frame(width: 200, height: 22, alignment: .leading)
+            .frame(width: 50).accessibilityLabel(c.armed ? "Recording" : "Not recording")
+        Text(c.name).fontWeight(.medium).lineLimit(1).frame(width: 190, height: 22, alignment: .leading)
         Text(c.input.map(String.init) ?? "None").foregroundStyle(.secondary).frame(width: 130, alignment: .leading)
         Text(c.output.map(String.init) ?? "None").foregroundStyle(.secondary).frame(width: 130, alignment: .leading)
     }
 
     @ViewBuilder private func editCells(_ c: Channel) -> some View {
-        let armed = bind(c, \.armed)
-        TrackButton(letter: "R", name: "Record \(c.name)", on: armed.wrappedValue, color: Theme.red, soft: true) { armed.wrappedValue.toggle() }.frame(width: 40)
-        TextField("Name", text: bind(c, \.name)).well().frame(width: 200)
+        Toggle("Record \(c.name)", isOn: bind(c, \.armed)).labelsHidden().frame(width: 50)
+        TextField("Name", text: bind(c, \.name)).textFieldStyle(.roundedBorder).frame(width: 190)
         PortMenu(title: "Input", count: model.device?.inputs ?? 0, names: model.device?.inputNames ?? [], selection: bind(c, \.input))
             .frame(width: 130)
         PortMenu(title: "Playback output", count: model.playbackDevice?.outputs ?? 0, names: model.playbackDevice?.outputNames ?? [],

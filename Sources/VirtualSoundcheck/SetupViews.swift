@@ -7,7 +7,7 @@ struct ScheduleView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Services record by themselves. Set the start a few minutes early.").font(.system(size: 12)).foregroundStyle(Theme.dim)
+                Text("Services record by themselves. Set the start a few minutes early.").foregroundStyle(.secondary)
                 Spacer()
                 Button("Add Weekly Service") { add(weekly: true) }.buttonStyle(PanelButton())
                 Button("Add One-Time Service") { add(weekly: false) }.buttonStyle(PanelButton())
@@ -16,7 +16,7 @@ struct ScheduleView: View {
                 VStack(spacing: 12) { Image(systemName: "calendar.badge.clock").font(.system(size: 40)); Text("No services yet").font(.title3) }
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView { VStack(spacing: 0) { ForEach(model.config.schedule) { row($0) } } }
+                ScrollView { VStack(spacing: 8) { ForEach(model.config.schedule) { row($0) } } }
             }
             if !model.config.keepAwake { Label("“Keep this Mac awake” is off, so a sleeping Mac will miss services.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
         }.padding(16)
@@ -24,8 +24,8 @@ struct ScheduleView: View {
 
     private func row(_ e: ServiceEvent) -> some View {
         HStack(spacing: 14) {
-            Toggle("Enabled", isOn: bind(e, \.enabled)).toggleStyle(.switch).controlSize(.small).labelsHidden()
-            TextField("Service name", text: bind(e, \.name)).well().frame(width: 200)
+            Toggle("Enabled", isOn: bind(e, \.enabled)).toggleStyle(.switch).labelsHidden()
+            TextField("Service name", text: bind(e, \.name)).textFieldStyle(.roundedBorder).frame(width: 190)
             if e.weekdays.isEmpty {
                 DatePicker("Date", selection: Binding(get: { e.date ?? Date() }, set: { v in edit(e) { $0.date = v } }), displayedComponents: .date).labelsHidden()
             } else {
@@ -36,8 +36,8 @@ struct ScheduleView: View {
                             // At least one day must stay selected, or this would become a one-time service.
                             edit(e) { if on { if $0.weekdays.count > 1 { $0.weekdays.remove(d) } } else { $0.weekdays.insert(d) } }
                         }
-                        .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(on ? Color.black.opacity(0.85) : Theme.dim).frame(width: 25, height: 24)
-                        .background(on ? Theme.text : Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle())
+                        .buttonStyle(.plain).frame(width: 25, height: 25)
+                        .background(on ? Theme.accent : Theme.raised, in: Circle())
                         .accessibilityLabel(Calendar.current.weekdaySymbols[d - 1]).accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
@@ -46,10 +46,10 @@ struct ScheduleView: View {
             DatePicker("Start", selection: time(e, \.startMinute), displayedComponents: .hourAndMinute).fixedSize()
             DatePicker("Stop", selection: time(e, \.stopMinute), displayedComponents: .hourAndMinute).fixedSize()
             if e.stopMinute <= e.startMinute { Text("next day").font(.caption).foregroundStyle(.secondary) }
-            Button { model.config.schedule.removeAll { $0.id == e.id } } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }.buttonStyle(PanelButton(width: 24, bare: true))
+            Button { model.config.schedule.removeAll { $0.id == e.id } } label: { Image(systemName: "trash") }.buttonStyle(.plain).foregroundStyle(.secondary)
                 .accessibilityLabel("Remove \(e.name)")
         }
-        .font(.system(size: 12)).padding(.vertical, 11).opacity(e.enabled ? 1 : 0.5).overlay(alignment: .top) { Hairline() }
+        .padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line)).opacity(e.enabled ? 1 : 0.6)
     }
 
     private func add(weekly: Bool) {
@@ -84,7 +84,7 @@ struct SettingsView: View {
                 Toggle("Open at login", isOn: $model.launchAtLogin)
             }
             remote
-        }.formStyle(.grouped).scrollContentBackground(.hidden).scrollIndicators(.never).frame(maxWidth: 720).frame(maxWidth: .infinity)
+        }.formStyle(.grouped).scrollContentBackground(.hidden)
     }
 
     private func pickPrimary() { if let f = model.chooseFolder("Choose where recordings are saved") { model.config.primaryFolder = f } }

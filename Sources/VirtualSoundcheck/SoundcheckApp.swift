@@ -7,7 +7,7 @@ struct SoundcheckApp: App {
 
     var body: some Scene {
         Window("Virtual Soundcheck", id: "main") {
-            RootView().environmentObject(model).environmentObject(model.levels)
+            RootView().environmentObject(model)
                 .frame(minWidth: 920, minHeight: 600)
                 .preferredColorScheme(.dark)
         }

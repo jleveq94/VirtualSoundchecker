@@ -6,11 +6,6 @@ import SoundcheckKit
 import SwiftUI
 import UserNotifications
 
-/// Meter values change 20 times a second, so they live apart from everything else.
-@MainActor final class LevelModel: ObservableObject {
-    @Published var levels = Levels()
-}
-
 @MainActor final class AppModel: ObservableObject {
     static let shared = AppModel()
 
@@ -22,7 +17,6 @@ import UserNotifications
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled {
         didSet { if launchAtLogin != oldValue { setLaunchAtLogin(launchAtLogin) } }
     }
-    let levels = LevelModel()
     let engine: Engine
     let isDemo = ProcessInfo.processInfo.environment["VSC_DEMO"] != nil
 
@@ -69,7 +63,7 @@ import UserNotifications
             MainActor.assumeIsolated {
                 // Nothing to draw when no window is visible.
                 guard NSApp.occlusionState.contains(.visible) else { return }
-                AppModel.shared.levels.levels = AppModel.shared.engine.levels()
+                MeterHub.shared.update(AppModel.shared.engine.levels())
             }
         }
         RunLoop.main.add(t, forMode: .common)

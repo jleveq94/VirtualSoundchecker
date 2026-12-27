@@ -142,37 +142,6 @@ struct ChecksView: View {
 
 // MARK: Channels
 
-struct MeterView: View {
-    @EnvironmentObject var model: LevelModel
-    let index: Int
-    var playback = false
-    private static let scale = Gradient(stops: [
-        Gradient.Stop(color: .green, location: 0), Gradient.Stop(color: .green, location: 0.68), Gradient.Stop(color: .yellow, location: 0.8),
-        Gradient.Stop(color: .orange, location: 0.92), Gradient.Stop(color: .red, location: 1),
-    ])
-
-    var body: some View {
-        let l = playback ? model.levels.playback : model.levels.inputs
-        let v = l.indices.contains(index) ? l[index] : 0
-        let clip = !playback && model.levels.clipped.indices.contains(index) && model.levels.clipped[index]
-        let db = v > 0.00001 ? 20 * log10(Double(v)) : -100
-        return HStack(spacing: 5) {
-            Canvas { ctx, size in
-                let f = max(0, min(1, (db + 60) / 60))
-                ctx.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 3), with: .color(.white.opacity(0.08)))
-                guard f > 0 else { return }
-                ctx.clip(to: Path(CGRect(x: 0, y: 0, width: size.width * f, height: size.height)))
-                ctx.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 3),
-                         with: .linearGradient(Self.scale, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
-            }.frame(height: 9)
-            if !playback {
-                Circle().fill(clip ? Color.red : .white.opacity(0.1)).frame(width: 9, height: 9).help(clip ? "This input clipped" : "")
-            }
-        }
-        .accessibilityElement().accessibilityLabel("Level").accessibilityValue(db <= -60 ? "No signal" : "\(Int(db)) dB")
-    }
-}
-
 struct PortMenu: View {
     let title: String
     let count: Int
@@ -294,7 +263,7 @@ struct ChannelsView: View {
                 PortMenu(title: "Playback output", count: model.playbackDevice?.outputs ?? 0, names: model.playbackDevice?.outputNames ?? [],
                          selection: bind(c, \.output)).frame(width: 130)
             }.disabled(model.isRecording)
-            MeterView(index: i).opacity(c.armed ? 1 : 0.35)
+            MeterView(index: i, playback: false).frame(height: 10).opacity(c.armed ? 1 : 0.35)
             Button { model.config.channels.removeAll { $0.id == c.id } } label: { Image(systemName: "minus.circle") }
                 .buttonStyle(.plain).foregroundStyle(.secondary).disabled(model.isRecording).accessibilityLabel("Remove \(c.name)")
         }
@@ -430,7 +399,7 @@ struct SoundcheckView: View {
             Toggle("Mute", isOn: muted).toggleStyle(.button).controlSize(.small)
             Text(t.name).frame(width: 170, alignment: .leading).lineLimit(1)
             Text(route).foregroundStyle(.secondary).frame(width: 100, alignment: .leading)
-            MeterView(index: t.id, playback: true)
+            MeterView(index: t.id, playback: true).frame(height: 10)
         }
     }
 }

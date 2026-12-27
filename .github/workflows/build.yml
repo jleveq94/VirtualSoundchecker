@@ -37,6 +37,8 @@ jobs:
           sudo killall coreaudiod || true
           sleep 5
           VSC_LOOPBACK="BlackHole" swift test --skip-build --filter LoopbackTests
+          for n in 1 2 3 4 5 6 7 8 9 10 11 12; do (end=$((SECONDS+150)); while [ $SECONDS -lt $end ]; do :; done) & done      # temporary: provoke stalls
+          for i in 1 2 3 4 5; do VSC_LOOPBACK="BlackHole" swift test --skip-build --filter LoopbackTests 2>&1 | grep -E "error:|driver skipped|verified|Executed" | sort -u || true; done
   app:
     strategy:
       fail-fast: false

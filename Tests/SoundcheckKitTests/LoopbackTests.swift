@@ -6,6 +6,21 @@ import XCTest
 /// Real CoreAudio, end to end: plays known samples into a loopback driver (BlackHole) and records
 /// them back. Runs only when VSC_LOOPBACK names the device.
 final class LoopbackTests: XCTestCase {
+    /// Follows the played samples through a recording. Returns how many silent frames interrupt them, and how many of
+    /// those stand in for played audio rather than delay it. Nil if anything else differs. Played samples are never 0.
+    private func silences(in got: [Int32], from start: Int, played: Range<Int>, _ value: (Int) -> Int32) -> (silent: Int, lost: Int)? {
+        var at = start, f = played.lowerBound, silent = 0, lost = 0
+        while f < played.upperBound {
+            guard at < got.count else { return nil }
+            if got[at] == value(f) { at += 1; f += 1; continue }
+            var run = 0
+            while at + run < got.count, got[at + run] == 0 { run += 1 }
+            guard run > 0, at + run < got.count, let k = (0...run).first(where: { value(f + $0) == got[at + run] }) else { return nil }
+            silent += run; lost += k; at += run; f += k
+        }
+        return (silent, lost)
+    }
+
     func testPlaybackIsRecordedBitForBit() throws {
         guard let want = ProcessInfo.processInfo.environment["VSC_LOOPBACK"] else { throw XCTSkip("VSC_LOOPBACK not set") }
         let backend = CoreAudioBackend {}
@@ -78,11 +93,11 @@ final class LoopbackTests: XCTestCase {
                     offset = got.indices.dropLast(10).first { got[$0] == probe[0] && Array(got[$0..<$0 + 10]) == probe }.map { $0 - 4800 }
                 }
                 let o = try XCTUnwrap(offset, "played samples not found")
-                var bad = 0
-                for f in 4800..<(300 * 512) where got[o + f] != value(t, f) { bad += 1 }
-                // When the machine stalls, the driver skips audio and says so. Only that may be missing, and
-                // everything after it must still be in place.
-                XCTAssertLessThanOrEqual(UInt64(bad), st.gap_frames, "track \(t)")
+                // When the machine stalls, the driver skips cycles and says so. The recorder writes silence for them.
+                // Playback skips the same cycles, so the played audio must then carry on, with nothing else changed.
+                let r = try XCTUnwrap(silences(in: got, from: o + 4800, played: 4800..<(300 * 512)) { value(t, $0) }, "track \(t): a sample is wrong, missing or out of order")
+                XCTAssertLessThanOrEqual(UInt64(r.silent), st.gap_frames, "track \(t): more silence than the driver skipped")
+                if t == 0, r.silent > 0 { print("driver skipped \(st.gap_frames) frames: \(r.silent) silent, of which \(r.lost) replaced played audio") }
             }
             vsc_capture_destroy(cap)
             print("loopback verified on \(tracks) channels of \(dev.name), skipped by the driver: \(st.gap_frames) frames")

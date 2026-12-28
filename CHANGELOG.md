@@ -2,7 +2,9 @@
 
 Release titles and notes on GitHub are made from this file. The newest changes go under **Next**, with a short title after the colon.
 
-## Next: Projects, templates and a playback fix
+## Next:
+
+## 1.2.0: Projects, templates and a playback fix
 
 - Save your console setup as a project file, and open it again from the File menu, the new project menu beside the tabs, or Finder.
 - Save any project as a template, then create new projects from it.

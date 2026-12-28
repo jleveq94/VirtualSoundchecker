@@ -29,12 +29,12 @@ public enum SessionLibrary {
         }
     }
 
-    /// Newest first. A backup is listed only when it holds something the main copy does not.
+    /// Newest first, by when each ended: pre-record can make two recordings start at the same moment. A backup is listed only when it holds something the main copy does not.
     public static func list(roots: [String]) -> [SavedSession] {
         let sessions = all(in: roots)
         let good = Set(sessions.filter { $0.info.role != .backup && $0.info.status == .complete }.map(\.info.takeID))
         return sessions.filter { $0.info.role != .backup || !good.contains($0.info.takeID) }
-            .sorted { $0.info.startDate > $1.info.startDate }
+            .sorted { $0.info.endDate > $1.info.endDate }
     }
 
     /// Repairs recordings cut off by a crash or power loss. Audio is never altered.

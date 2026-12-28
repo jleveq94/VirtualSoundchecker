@@ -365,6 +365,18 @@ final class EngineTests: XCTestCase {
         }
     }
 
+    /// Soon after the app opens, pre-record reaches back to the same moment for both.
+    func testLatestWithPreRecord() {
+        config.preRecordSeconds = 10
+        boot(); until("ready") { $0.deviceConnected }
+        for i in 1...3 {
+            usleep(1_200_000); now.value = Date()
+            XCTAssertNil(call { engine.startRecording(title: "Take \(i)", $0) }); until("recording") { $0.phase == .recording }
+            XCTAssertNil(call { engine.stopRecording($0) }); XCTAssertNil(call { engine.loadLatest($0) })
+            XCTAssertEqual(snap.playback?.title, "Take \(i)")
+        }
+    }
+
     func testBufferSizeCanChange() throws {
         boot(); until("ready") { $0.deviceConnected && $0.bufferFrames == 1024 }
         for size in [64, 4096] {

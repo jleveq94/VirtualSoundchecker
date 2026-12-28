@@ -206,6 +206,7 @@ public struct SessionInfo: Codable, Equatable, Sendable {
     public var gapFrames: UInt64 = 0
 
     public var duration: Double { sampleRate > 0 ? Double(frames) / sampleRate : 0 }
+    public var endDate: Date { startDate.addingTimeInterval(duration) }
 }
 
 public enum JSON {

@@ -19,4 +19,34 @@
 <key>NSLocalNetworkUsageDescription</key><string>Lets Bitfocus Companion on another computer control recording.</string>
 <key>NSRemovableVolumesUsageDescription</key><string>Recordings can be saved to an external drive.</string>
 <key>NSNetworkVolumesUsageDescription</key><string>Recordings can be saved to a network drive.</string>
+<key>UTExportedTypeDeclarations</key><array>
+<dict>
+<key>UTTypeIdentifier</key><string>com.virtualsoundcheck.project</string>
+<key>UTTypeDescription</key><string>Virtual Soundchecker Project</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>vscproject</string></array></dict>
+</dict>
+<dict>
+<key>UTTypeIdentifier</key><string>com.virtualsoundcheck.template</string>
+<key>UTTypeDescription</key><string>Virtual Soundchecker Template</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>vsctemplate</string></array></dict>
+</dict>
+</array>
+<key>CFBundleDocumentTypes</key><array>
+<dict>
+<key>CFBundleTypeName</key><string>Virtual Soundchecker Project</string>
+<key>CFBundleTypeRole</key><string>Editor</string>
+<key>CFBundleTypeIconFile</key><string>AppIcon</string>
+<key>LSHandlerRank</key><string>Owner</string>
+<key>LSItemContentTypes</key><array><string>com.virtualsoundcheck.project</string></array>
+</dict>
+<dict>
+<key>CFBundleTypeName</key><string>Virtual Soundchecker Template</string>
+<key>CFBundleTypeRole</key><string>Editor</string>
+<key>CFBundleTypeIconFile</key><string>AppIcon</string>
+<key>LSHandlerRank</key><string>Owner</string>
+<key>LSItemContentTypes</key><array><string>com.virtualsoundcheck.template</string></array>
+</dict>
+</array>
 </dict></plist>

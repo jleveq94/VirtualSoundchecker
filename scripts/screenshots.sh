@@ -9,9 +9,12 @@ for tab in Tracks Recording Mix Setup Schedule Settings; do
 import json, sys, uuid
 names = "Kick In,Kick Out,Snare Top,Snare Btm,Hat,Tom 1,Tom 2,Floor,OH L,OH R,Bass DI,Gtr L,Gtr R,Acoustic,Keys L,Keys R,Tracks L,Tracks R,Click,Lead Vox,BGV 1,BGV 2,BGV 3,Pastor,Host,Amb L,Amb R".split(",")
 u = lambda: str(uuid.uuid4()).upper()
-json.dump({"primaryFolder": sys.argv[1] + "/rec", "remotePort": 18766,
-  "stereoMix": sys.argv[2] == "Mix", "mixDeviceUID": "demo-console", "lockWhileRecording": sys.argv[2] == "Recording",
-  "channels": [{"id": u(), "name": n, "input": i + 1, "output": i + 1, "armed": n != "Click", "level": -(i % 5) * 2.5, "pan": [0, 0, -0.4, 0.4][i % 4]} for i, n in enumerate(names)],
+setup = {"primaryFolder": sys.argv[1] + "/rec",
+  "stereoMix": sys.argv[2] == "Mix", "mixDeviceUID": "demo-console", "deviceUID": "demo-console", "deviceName": "Demo Console",
+  "channels": [{"id": u(), "name": n, "input": i + 1, "output": i + 1, "armed": n != "Click", "level": -(i % 5) * 2.5, "pan": [0, 0, -0.4, 0.4][i % 4]} for i, n in enumerate(names)]}
+project = sys.argv[1] + "/Sunday Service.vscproject"
+if sys.argv[2] != "Mix": json.dump({"kind": "virtual-soundchecker-project", "version": 1, "setup": setup}, open(project, "w"))
+json.dump({**setup, "projectPath": project, "remotePort": 18766, "lockWhileRecording": sys.argv[2] == "Recording",
   "schedule": [{"id": u(), "name": "Sunday 9:00", "enabled": True, "weekdays": [1], "startMinute": 530, "stopMinute": 630},
                {"id": u(), "name": "Midweek", "enabled": False, "weekdays": [4], "startMinute": 1130, "stopMinute": 1230}]}, open(sys.argv[1] + "/settings.json", "w"))
 P

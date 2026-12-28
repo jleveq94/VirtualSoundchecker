@@ -14,6 +14,7 @@ struct SoundcheckApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 800)
         .commands {
+            CommandGroup(replacing: .newItem) { ProjectCommands(model: model, shortcuts: true) }
             CommandMenu("Control") {
                 Button("Start Recording") { model.record() }.keyboardShortcut("r").disabled(model.isRecording || model.locked)
                 Button("Stop Recording…") { model.confirmStop() }.keyboardShortcut(".").disabled(!model.isRecording || model.locked)
@@ -30,6 +31,11 @@ struct SoundcheckApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         MainActor.assumeIsolated { AppModel.shared.start() }
+    }
+
+    // Projects and templates opened from Finder or the Dock.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated { if let u = urls.first(where: \.isFileURL) { AppModel.shared.openProject(u) } }
     }
 
     // Closing the window must not end a recording.

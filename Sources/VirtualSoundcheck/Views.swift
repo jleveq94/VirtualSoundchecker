@@ -55,6 +55,8 @@ struct RootView: View {
     private var statusBar: some View {
         HStack(spacing: 18) {
             HStack(spacing: 2) { ForEach(Tab.allCases, id: \.self) { tabButton($0) } }
+            Rectangle().fill(Theme.line).frame(width: 1, height: 16)
+            ProjectMenu()
             Spacer(minLength: 8)
             ViewThatFits(in: .horizontal) { StatusReadouts(); StatusReadouts(compact: true) }
         }.padding(.horizontal, 12).frame(height: 32).background(Theme.panel)

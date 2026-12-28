@@ -89,6 +89,10 @@ public struct AppConfig: Codable, Equatable, Sendable {
     /// First of the two outputs.
     public var mixOutput = 1
     public var mixLevel = 0.0
+    /// The project file these settings came from or were last saved to.
+    public var projectPath: String?
+    /// Newest first.
+    public var recentProjects: [String] = []
 
     public static var defaultFolder: String {
         let music = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music")
@@ -126,9 +130,17 @@ public struct AppConfig: Codable, Equatable, Sendable {
         mixDeviceUID = try c.decodeIfPresent(String.self, forKey: .mixDeviceUID)
         mixOutput = max(1, try get(.mixOutput, 1))
         mixLevel = try get(.mixLevel, 0)
+        projectPath = try c.decodeIfPresent(String.self, forKey: .projectPath)
+        recentProjects = try get(.recentProjects, [])
     }
 
     public func records(_ c: Channel) -> Bool { c.input != nil && (c.armed || recordEverything) }
+
+    /// Makes `url` the current project and puts it first in the recent list.
+    public mutating func setProject(_ url: URL) {
+        projectPath = url.path
+        recentProjects = [url.path] + recentProjects.filter { $0 != url.path }.prefix(7)
+    }
 
     /// Adds channels one-to-one after the highest input in use.
     public mutating func addChannels(_ count: Int) {

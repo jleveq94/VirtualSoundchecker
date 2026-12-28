@@ -66,6 +66,29 @@ The **To console** menu sends each track back to its own channel, exactly as rec
 
 **Export** writes a stereo mix, or a file for each track, of the whole recording, the loop, or each marker to the next. Files go to an **Exports** folder inside the recording. Starting a recording cancels an export in progress.
 
+## Projects and templates
+
+A **project** is a file that remembers one console setup, such as Sunday, Youth or a conference. Use the project menu beside the tabs, or the **File** menu.
+
+| Command | What it does |
+|---|---|
+| **New Project** (Command-N) | Starts with no channels, on the same console. |
+| **New from Template** | Starts a new project from a template. |
+| **Open Project** (Command-O), **Open Recent** | Switches to another project. You can also double-click the file in Finder. |
+| **Save Project** (Command-S), **Save Project As** | Saves the setup. **Not saved** beside the name means the file is behind what you see. |
+| **Save as Template** | Keeps the setup for making new projects. |
+
+| Saved in the project | Stays with this Mac |
+|---|---|
+| Audio device, sample rate, buffer size, file format | Schedule |
+| Channels: names, inputs, outputs, arming, level, pan, colour | Backup drive |
+| Stereo mix, recordings folder, pre-record | Companion settings |
+| Which recording is open | Awake, login and lock settings |
+
+The audio stays in the recordings folder. The project file does not contain it, so copying a project to another Mac does not copy recordings. If a project's recordings folder is not available, the app says so and keeps recording to the current one.
+
+Your current setup is always remembered, saved or not, so quitting or a crash loses nothing. Projects cannot be changed while recording.
+
 ## What happens when something goes wrong
 
 | Event | Result |

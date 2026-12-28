@@ -18,6 +18,12 @@ import UserNotifications
     @Published private(set) var sessions: [SavedSession] = []
     @Published private(set) var remoteError: String?
     @Published var errorMessage: String?
+    /// What the current project file holds, once `projectChecked`. nil when it cannot be read.
+    @Published var projectOnDisk: Project?
+    @Published var projectChecked = false
+    private(set) var started = false
+    /// A file double-clicked in Finder arrives before the app is ready for it.
+    var openWhenStarted: URL?
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled {
         didSet { if launchAtLogin != oldValue { setLaunchAtLogin(launchAtLogin) } }
     }
@@ -65,7 +71,11 @@ import UserNotifications
         server.apply(config)
         updateAwake()
         refreshSessions()
+        checkProject()
+        started = true
         Watchdog.launch()
+        // Once the window is up: opening can ask a question.
+        if let url = openWhenStarted { openWhenStarted = nil; DispatchQueue.main.async { MainActor.assumeIsolated { AppModel.shared.openProject(url) } } }
         let t = Timer(timeInterval: 0.05, repeats: true) { _ in
             MainActor.assumeIsolated {
                 // Nothing to draw when no window is visible.
@@ -99,6 +109,9 @@ import UserNotifications
         if s.phase != was, s.phase == .idle || was == .finishing { refreshSessions() }
         if (s.take != nil) != (activity != nil) { updateActivity(recording: s.take != nil) }
     }
+
+    /// The recording that has just ended belongs to the project being left.
+    func forgetFinishedTake() { openWhenSaved = false }
 
     private func apply() {
         // Dragging a fader changes this many times a second; the drive needs only the last one.

@@ -2,7 +2,11 @@
 
 Release titles and notes on GitHub are made from this file. The newest changes go under **Next**, with a short title after the colon.
 
-## Next:
+## Next: Projects and templates
+
+- Save your console setup as a project file, and open it again from the File menu, the new project menu beside the tabs, or Finder.
+- Save any project as a template, then create new projects from it.
+- Opening a project never changes your schedule, backup drive or Companion settings.
 
 ## 1.1.0: Buffer size and Companion branding
 

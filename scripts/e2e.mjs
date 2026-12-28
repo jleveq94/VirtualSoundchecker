@@ -9,9 +9,16 @@ import { Client } from '../companion/src/client.js'
 const app = path.resolve(process.argv[2])
 const dir = mkdtempSync(path.join(tmpdir(), 'vsc-e2e-'))
 const port = 18765, main = path.join(dir, 'main'), spare = path.join(dir, 'spare')
+const channels = (n, name) => Array.from({ length: n }, (_, i) => ({ id: crypto.randomUUID().toUpperCase(), name: `${name} ${i + 1}`, input: i + 1, output: i + 1, armed: true }))
+const project = (name, setup, recording) => {
+	const file = path.join(dir, `${name}.vscproject`)
+	writeFileSync(file, JSON.stringify({ kind: 'virtual-soundchecker-project', version: 1, setup, recording }))
+	return file
+}
+const setup = { deviceUID: 'demo-console', deviceName: 'Demo Console', primaryFolder: main, channels: channels(32, 'Ch') }
 writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({
-	primaryFolder: main, backupFolder: spare, remotePort: port, remotePasscode: 'e2e',
-	channels: Array.from({ length: 32 }, (_, i) => ({ id: crypto.randomUUID().toUpperCase(), name: `Ch ${i + 1}`, input: i + 1, output: i + 1, armed: true })),
+	...setup, projectPath: project('Sunday', setup), backupFolder: spare, remotePort: port, remotePasscode: 'e2e',
+	schedule: [{ id: crypto.randomUUID().toUpperCase(), name: 'Far away', enabled: false, weekdays: [1], startMinute: 530, stopMinute: 630 }],
 }))
 const pid = () => spawnSync('pgrep', ['-f', 'MacOS/VirtualSoundcheck$']).stdout.toString().trim().split('\n').filter(Boolean).map(Number)[0]
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -58,6 +65,15 @@ try {
 	c.send({ cmd: 'record' })
 	await until('recording interrupts playback', (s) => s.phase === 'recording' && !s.playback)
 	c.send({ cmd: 'stop' }); await until('stopped', (s) => s.phase === 'idle' || s.phase === 'paused')
+	await until('that recording is on the timeline', (s) => s.playback && s.playback.title !== 'E2E')
+	const take = path.join(main, readdirSync(main).sort()[0])
+	execFileSync('open', ['-a', app, project('Youth', { ...setup, channels: channels(3, 'Youth') }, take)])
+	await until('opened another project', (s) => s.channels.length === 3 && s.channels[0].name === 'Youth 1')
+	await until('with its recording on the timeline', (s) => s.playback && s.playback.title === 'E2E')
+	await sleep(1000)
+	const now = JSON.parse(readFileSync(path.join(dir, 'settings.json')))
+	if (path.basename(now.projectPath) !== 'Youth.vscproject' || now.schedule.length !== 1 || now.backupFolder !== spare || now.remotePasscode !== 'e2e') throw new Error('opening a project changed the wrong settings')
+	console.log('ok   schedule, backup and remote settings kept')
 	const p = pid(); process.kill(p, 'SIGKILL'); await sleep(4000)
 	const reopen = async () => { state = null; execFileSync('open', ['-n', '--env', 'VSC_DEMO=1', '--env', `VSC_SUPPORT_DIR=${dir}`, app]); await until('reopened', (s) => s.deviceConnected) }
 	if (pid()) throw new Error('relaunched although nothing was recording')

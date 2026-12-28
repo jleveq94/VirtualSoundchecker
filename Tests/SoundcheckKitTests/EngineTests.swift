@@ -351,9 +351,10 @@ final class EngineTests: XCTestCase {
     /// The app opens the newest recording as soon as it is idle, so by then it must be complete on disk.
     func testIdleMeansFiled() {
         boot(); until("ready") { $0.deviceConnected }
-        for i in 1...6 {
+        for i in 1...12 {
+            now.value += 60         // the tests' clock stands still by itself
             XCTAssertNil(call { engine.startRecording(title: "Take \(i)", $0) }); until("recording") { $0.phase == .recording }
-            usleep(1_100_000)       // recordings are dated to the second
+            usleep(300_000)
             XCTAssertNil(call { engine.stopRecording($0) })
             if i.isMultiple(of: 2) {        // Companion does not wait for idle
                 XCTAssertNil(call { engine.loadLatest($0) }); XCTAssertEqual(snap.playback?.title, "Take \(i)")

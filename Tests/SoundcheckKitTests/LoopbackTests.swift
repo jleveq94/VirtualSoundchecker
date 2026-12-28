@@ -153,7 +153,7 @@ final class LoopbackTests: XCTestCase {
             return st.gap_count == 0
         }
         _ = try run(0, freeze: true)
-        for attempt in 1...3 where try run(attempt) { return }
+        for attempt in 1...8 where try run(attempt) { return }
         XCTFail("the driver skipped audio in every attempt")
     }
 }

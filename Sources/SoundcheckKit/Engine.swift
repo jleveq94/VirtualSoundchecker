@@ -264,6 +264,10 @@ public final class Engine: @unchecked Sendable {
     private var lastProblem: [String: Double] = [:]
     private var shuttingDown = false
     private var pendingWrites = 0
+    /// Ended recordings whose details are still being written. A dead drive must not hold this up for long.
+    private var filing = 0
+    private var filingAt = 0.0
+    private var isFiling: Bool { filing > 0 && Self.uptime() - filingAt < 10 }
 
     private let levelLock = NSLock()
     private var levelStore = Levels()
@@ -461,6 +465,11 @@ public final class Engine: @unchecked Sendable {
     public func load(_ session: SavedSession, _ done: Completion? = nil) { perform(done) { [self] in try loadPlayback(session) } }
     public func loadLatest(play: Bool = false, _ done: Completion? = nil) {
         queue.async { [self] in
+            // A recording that has just been stopped is the latest one.
+            if request == nil, isFiling || dests.contains(where: { $0.state == .finishing }) {
+                queue.asyncAfter(deadline: .now() + .milliseconds(50)) { [self] in loadLatest(play: play, done) }
+                return
+            }
             let roots = allRoots
             util.async { [self] in
                 guard let s = SessionLibrary.list(roots: roots).first(where: { $0.info.status != .recording }) else { done?("There are no recordings yet."); return }
@@ -994,7 +1003,9 @@ public final class Engine: @unchecked Sendable {
                     queue.async { self.pendingWrites -= 1 }
                 }
             }
-            writeInfo(d)
+            filing += 1
+            filingAt = Self.uptime()
+            writeInfo(d) { self.filing -= 1; self.publish() }
         }
         vsc_recorder_release(d.recorder!)
         dests.removeAll { $0 === d }
@@ -1002,12 +1013,12 @@ public final class Engine: @unchecked Sendable {
         if d.role != .backup, status == .complete { log(.ok, "Saved \(Self.time(Double(d.info!.frames) / rate)) to \(d.folder!.path)") }
     }
 
-    private func writeInfo(_ d: Destination) {
+    private func writeInfo(_ d: Destination, then: (() -> Void)? = nil) {
         guard let info = d.info, let folder = d.folder else { return }
         pendingWrites += 1          // shutdown() waits for this to reach zero
         d.io.async { [self] in
             try? SessionLibrary.write(info, to: folder)
-            queue.async { self.pendingWrites -= 1 }
+            queue.async { self.pendingWrites -= 1; then?() }
         }
     }
 
@@ -1286,7 +1297,7 @@ public final class Engine: @unchecked Sendable {
             let t = Self.uptime()
             return audioFlowing && dests.contains { $0.healthy(t) } ? .recording : .waiting
         }
-        if dests.contains(where: { $0.state == .finishing }) { return .finishing }
+        if isFiling || dests.contains(where: { $0.state == .finishing }) { return .finishing }
         if let p = playback { return p.playing ? .playing : .paused }
         return .idle
     }
